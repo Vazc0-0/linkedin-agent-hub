@@ -155,8 +155,10 @@ Open <http://localhost:8000>.
 
 ### Personalize the agents
 
-Edit [`config/persona.md`](config/persona.md) with your positioning, real experience, stack and
-voice. Agents only use facts that appear there or in the input you give them.
+Copy [`config/persona.md`](config/persona.md) to `config/persona.local.md` and fill it with your
+positioning, real experience, stack and voice. The local file is git-ignored, so your personal
+details stay out of the repository. Agents only use facts that appear there or in the input you
+give them.
 
 ### Connect LinkedIn (optional)
 

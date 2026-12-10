@@ -100,3 +100,15 @@ def test_pdf_upload_rejects_non_pdf(client, session):
     r = client.post("/agents/audit-pdf", files=files)
     assert "PDF inválido" in r.text
     assert session.exec(select(Action)).all() == []
+
+
+def test_local_persona_takes_precedence(tmp_path, monkeypatch):
+    from app.agents import base
+
+    (tmp_path / "persona.md").write_text("template")
+    monkeypatch.setattr(
+        base, "PERSONA_PATHS", (tmp_path / "persona.local.md", tmp_path / "persona.md")
+    )
+    assert base.load_persona() == "template"
+    (tmp_path / "persona.local.md").write_text("real")
+    assert base.load_persona() == "real"

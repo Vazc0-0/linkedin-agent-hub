@@ -3,7 +3,10 @@ from pathlib import Path
 from app.config import get_settings
 from app.llm import LLM
 
-PERSONA_PATH = Path(__file__).resolve().parents[2] / "config" / "persona.md"
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+# persona.local.md holds the owner's real data and is git-ignored;
+# persona.md is the public template used when no local file exists.
+PERSONA_PATHS = (CONFIG_DIR / "persona.local.md", CONFIG_DIR / "persona.md")
 
 GUARDRAILS = """\
 Rules you always follow:
@@ -16,10 +19,10 @@ Rules you always follow:
 
 
 def load_persona() -> str:
-    try:
-        return PERSONA_PATH.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return "(no persona file found)"
+    for path in PERSONA_PATHS:
+        if path.exists():
+            return path.read_text(encoding="utf-8")
+    return "(no persona file found)"
 
 
 class Agent:
