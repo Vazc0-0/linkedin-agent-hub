@@ -95,6 +95,26 @@ def test_pdf_upload_endpoint(client, session):
     assert len(session.exec(select(Action)).all()) == 2
 
 
+def test_pdf_audit_runs_off_the_event_loop(client, session, fake_llm):
+    # A slow LLM call on the event loop would freeze every page of the hub.
+    import asyncio
+
+    loops = []
+    original = fake_llm.generate
+
+    def generate(**kwargs):
+        try:
+            asyncio.get_running_loop()
+            loops.append(True)
+        except RuntimeError:
+            loops.append(False)
+        return original(**kwargs)
+
+    fake_llm.generate = generate
+    client.post("/agents/audit-pdf", files={"pdf": ("p.pdf", MINIMAL_PDF, "application/pdf")})
+    assert loops and not any(loops)
+
+
 def test_pdf_upload_rejects_non_pdf(client, session):
     files = {"pdf": ("foto.png", b"\x89PNG...", "image/png")}
     r = client.post("/agents/audit-pdf", files=files)

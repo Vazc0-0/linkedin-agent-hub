@@ -185,6 +185,14 @@ def test_gemini_falls_back_to_next_model_when_overloaded():
     assert [c["model"] for c in models.calls] == ["main", "main", "backup"]
 
 
+def test_gemini_remembers_the_model_that_answered():
+    models = _SequenceModels([_err(503), _err(503)])
+    llm = _gemini(models)
+    llm.generate(system="s", prompt="p", schema=Out)
+    llm.generate(system="s", prompt="p", schema=Out)  # skips the overloaded main model
+    assert [c["model"] for c in models.calls] == ["main", "main", "backup", "backup"]
+
+
 def test_gemini_429_skips_straight_to_next_model():
     models = _SequenceModels([_err(429)])
     _gemini(models).generate(system="s", prompt="p", schema=Out)

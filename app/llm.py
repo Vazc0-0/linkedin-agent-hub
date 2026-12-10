@@ -7,6 +7,7 @@ for ``FakeLLM`` in tests or in an offline demo.
 from __future__ import annotations
 
 import base64
+import functools
 import logging
 import time
 import types
@@ -135,6 +136,7 @@ class GeminiLLM:
         clock=time.monotonic,
     ) -> None:
         self.models = [model, *(m for m in fallback_models if m and m != model)]
+        self._preferred = model
         self._api_key = api_key
         self.client = client
         self.attempts_per_model = attempts_per_model
@@ -184,7 +186,11 @@ class GeminiLLM:
         )
         deadline = self._clock() + self.total_budget_seconds
         last: Exception | None = None
-        for model in self.models:
+        # Start from the model that answered last: an overloaded main model stays
+        # overloaded for minutes, so later calls (e.g. the section rewrites) skip it.
+        preferred = self._preferred
+        order = [preferred, *(m for m in self.models if m != preferred)]
+        for model in order:
             for attempt in range(self.attempts_per_model):
                 if self._clock() >= deadline:
                     raise LLMError(
@@ -196,7 +202,9 @@ class GeminiLLM:
                     response = self._client().models.generate_content(
                         model=model, contents=contents, config=config
                     )
-                    return self._parse(response, schema)
+                    result = self._parse(response, schema)
+                    self._preferred = model
+                    return result
                 except errors.APIError as exc:
                     if exc.code == 400 and "thinking" in str(exc).lower():
                         config.thinking_config = None  # model without thinking levels
@@ -299,14 +307,22 @@ def _placeholder(name: str, annotation):
     return f"[rascunho de exemplo: {name}]"
 
 
+@functools.lru_cache
+def _gemini(model: str, api_key: str, fallback_models: str) -> GeminiLLM:
+    # One shared instance, so the model that last answered is remembered across requests.
+    return GeminiLLM(
+        model=model,
+        api_key=api_key,
+        fallback_models=[m.strip() for m in fallback_models.split(",")],
+    )
+
+
 def get_llm() -> LLM:
     settings = get_settings()
     if settings.llm_provider == "fake":
         return FakeLLM()
     if settings.llm_provider == "gemini":
-        return GeminiLLM(
-            model=settings.gemini_model,
-            api_key=settings.gemini_api_key,
-            fallback_models=[m.strip() for m in settings.gemini_fallback_models.split(",")],
+        return _gemini(
+            settings.gemini_model, settings.gemini_api_key, settings.gemini_fallback_models
         )
     return ClaudeLLM(model=settings.claude_model, api_key=settings.anthropic_api_key)

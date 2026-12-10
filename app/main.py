@@ -9,6 +9,7 @@ from typing import Annotated
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -187,7 +188,10 @@ async def run_profile_audit_pdf(
 ):
     data = await pdf.read(MAX_PDF_BYTES + 1)
     filename = pdf.filename or "perfil.pdf"
-    return _run(session, lambda: workflows.audit_profile_pdf(llm, data, filename))
+    # The LLM call blocks for minutes: run it off the event loop so the hub stays responsive.
+    return await run_in_threadpool(
+        _run, session, lambda: workflows.audit_profile_pdf(llm, data, filename)
+    )
 
 
 @app.post("/agents/comment")
