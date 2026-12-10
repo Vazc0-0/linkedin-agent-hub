@@ -7,10 +7,10 @@
 [![CI](https://github.com/Vazc0-0/linkedin-agent-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/Vazc0-0/linkedin-agent-hub/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![LLM](https://img.shields.io/badge/LLM-Claude%20%7C%20Gemini-D97757)
+![LLM](https://img.shields.io/badge/LLM-Gemini%20(free)%20%7C%20Claude-D97757)
 ![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230)
 
-<img src="docs/screenshots/profile-audit.png" alt="Approval hub showing a profile audit with a score of 58/100" width="820">
+<img src="docs/screenshots/profile-editor.png" alt="Profile editor with a section per LinkedIn field, live scores and tips" width="860">
 
 </div>
 
@@ -23,18 +23,24 @@ spend building. **LinkedIn Agent Hub** delegates that work to a team of AI agent
 the owner fully in control:
 
 - **Agents draft.** Posts about projects and studies, a scored audit of the profile, rewrites of
-  weak sections, thoughtful comments and replies to messages.
+  any profile section, comments, replies to messages, and lessons from profiles the owner admires.
 - **A human decides.** Every draft lands in an approval queue where it can be edited, approved or
   rejected. Nothing is published, sent or applied without an explicit approval.
 - **The official API executes.** Approved posts go out through LinkedIn's Posts API. Actions the
   API does not allow become one-click manual steps instead of risky browser automation.
 
+It runs **at zero cost** on the Gemini API free tier, and switches to Claude with one setting.
+
 ## Features
 
 | | |
 |---|---|
-| **Profile audit from PDF** | Upload LinkedIn's *Save to PDF* export. The auditor scores the profile 0-100 against seven recruiter criteria and lists prioritized changes. |
-| **Agent chaining** | The audit automatically triggers the Profile Optimizer for every weak section, so a diagnosis arrives with ready-to-paste rewrites. |
+| **Profile editor** | One card per LinkedIn section (headline, about, experience, education, skills, projects, certifications, featured, languages, custom URL, open to work, photo and banner), with LinkedIn's character limits, autosave and a deep link to edit each section on linkedin.com. |
+| **Live quality hints** | While you type, the browser scores every section and the whole profile: length against the limit, target keywords, weak phrases, bullets that start with action verbs, numbers (unless an entry is marked confidential). |
+| **AI per section** | *Sugerir com IA* on any section, or on one experience or project entry, shows the rewrite side by side with the current text. Use it in the draft or send it to the approval queue. |
+| **Profile audit from PDF** | Upload LinkedIn's *Save to PDF* export. The auditor scores the profile 0-100 against seven recruiter criteria, lists prioritized changes and triggers rewrites of the weak sections. |
+| **Import** | Fill the editor from the PDF (structured extraction) or from the latest audit. |
+| **References** | People-search links for your target roles and companies, a Reference Analyst that learns patterns from a profile you admire without copying it, and a cached benchmark of what strong profiles contain. Matching tips appear next to the section you are editing. |
 | **Post drafting** | Turns a project, achievement or study into a structured post: hook, problem, decisions, result and a question that invites comments. |
 | **Engagement** | Drafts comments that add an insight instead of "Great post!", and replies to recruiter messages. |
 | **Approval hub** | One queue for everything, with status tabs, inline editing, the agent's rationale and the input it worked from. |
@@ -46,18 +52,26 @@ the owner fully in control:
 flowchart LR
     subgraph Inputs
         PDF[Profile PDF]
+        ED[Profile editor]
+        REF[Reference profile]
         SRC[Project / study]
         TXT[Post or DM text]
     end
 
-    subgraph Agents["Agents (Claude, structured output)"]
+    subgraph Agents["Agents (Gemini or Claude, structured output)"]
         AUD[Profile Auditor]
+        IMP[Profile Importer]
         OPT[Profile Optimizer]
+        RA[Reference Analyst]
         PW[Post Writer]
         ENG[Engagement]
     end
 
     PDF --> AUD -- weak sections --> OPT
+    PDF --> IMP --> ED
+    AUD -- extracted sections --> ED
+    ED -- "Sugerir com IA" --> OPT
+    REF --> RA -- patterns and benchmark --> ED
     SRC --> PW
     TXT --> ENG
 
@@ -91,43 +105,87 @@ stateDiagram-v2
 | Agent | Input | Output | Reaches LinkedIn via |
 |---|---|---|---|
 | **Profile Auditor** | Profile PDF or pasted sections | Score 0-100, per-criterion findings, prioritized changes, extracted section text | Report in the hub |
-| **Profile Optimizer** | One profile section | Rewrite tuned for recruiter search, list of changes, keywords | Copy + deep link (no public profile API) |
+| **Profile Importer** | Profile PDF | Every section as structured fields, copied verbatim | Fills the profile editor |
+| **Profile Optimizer** | One section or one entry | Rewrite tuned for recruiter search, list of changes, keywords | Copy + deep link (no public profile API) |
+| **Reference Analyst** | A profile the owner admires, plus the owner's draft | Patterns per section and how to apply them; a benchmark of strong profiles | Tips in the profile editor |
 | **Post Writer** | Project, achievement or study | Post with hashtags and the reasoning behind its angle | **Posts API, automatically after approval** |
 | **Engagement** | A post, or a message thread | Comment or reply with rationale | Copy + deep link (partner-only APIs) |
 
+## The profile editor
+
+Open **Meu perfil** in the top bar. Each section is a card with the fields LinkedIn has, and
+the limits are the ones LinkedIn enforces (220 characters for the headline, 2,600 for About,
+2,000 per experience description, 100 skills with 3 pinned, and so on). The same spec
+([`app/services/profile.py`](app/services/profile.py)) drives the form in the browser and the
+validation on the server.
+
+- **Autosave.** Every change is saved through `PUT /api/profile/{section}` after a short pause.
+  The draft lives only in the hub's database; nothing changes on LinkedIn until you paste it.
+- **Live hints, no LLM.** Scores and hints are computed in the browser as you type, so they are
+  instant and free. Keywords come from `PROFILE_KEYWORDS`. An experience marked *números
+  confidenciais* is never asked for metrics, and the optimizer is told not to add any.
+- **AI suggestions.** The suggestion appears next to the current text and is editable. *Usar no
+  rascunho* replaces the draft; *Enviar para a fila* creates a pending profile update in the
+  approval queue.
+- **Import.** *Importar do PDF* extracts every section from LinkedIn's PDF export; *Importar da
+  última auditoria* reuses the text the auditor already extracted.
+
+## References without scraping
+
+The LinkedIn API does not let an app search members or read other people's profiles, and
+automating the website breaks the User Agreement and can get the account restricted. So the
+references panel never fetches LinkedIn:
+
+1. **Search links.** Ready-made people-search URLs for each target role and company
+   (`TARGET_ROLES`, `TARGET_COMPANIES`, `TARGET_LOCATION`). They open in your own browser,
+   under your own session.
+2. **Reference Analyst.** Paste the text of a profile you admire, or upload its PDF. The agent
+   compares it with your draft and returns patterns per section and how to apply them with your
+   own facts. It is instructed never to copy sentences or name the person, and only the
+   analysis is stored, never the reference text.
+3. **Benchmark.** A summary of what strong profiles for your target roles usually contain, per
+   section, with examples clearly labeled as illustrative. It is cached in the database and
+   refreshed on demand.
+
+<img src="docs/screenshots/profile-references.png" alt="References panel with people-search links, the reference analysis form and the benchmark" width="860">
+
 ## Engineering decisions
 
-- **Structured outputs over free text.** Agents call Claude through
-  `client.beta.messages.parse` with Pydantic schemas, so every response is validated before it
-  touches the database. Refusals and truncated responses raise a typed `LLMError` that the hub
-  shows to the user.
-- **Native PDF understanding.** The profile PDF is sent to Claude as a `document` block rather
-  than run through a text extractor, which keeps the layout that separates headline, experience
-  and skills. Uploads are checked for type, signature and size (10 MB) before any call.
-- **Official API only.** Automating the LinkedIn website breaks its User Agreement and can get the
-  account restricted. The hub uses OAuth 2.0 with the `w_member_social` scope for posts and turns
-  everything else into a fast manual step.
+- **Structured outputs over free text.** Every agent call is validated against a Pydantic
+  schema before it touches the database: `client.beta.messages.parse` on Claude,
+  `response_schema` on Gemini. Refusals, safety blocks and truncated responses raise a typed
+  `LLMError` that the hub shows to the user.
+- **Pluggable LLM providers.** Agents depend on a small `LLM` protocol with three
+  implementations: Gemini (free tier, the default for zero-cost runs), Claude, and a
+  deterministic fake for tests and offline demos.
+- **Resilient on the free tier.** Free Gemini models get overloaded (503) and rate limited
+  (429). The client retries with backoff, falls back to other free models, remembers the model
+  that answered last so later calls skip an overloaded one, sets a hard per-request timeout and
+  a total time budget, and turns every failure into a clear message.
+- **Non-blocking agent runs.** LLM calls take from seconds to minutes. Agent routes are plain
+  `def` routes (or use `run_in_threadpool`), so they run in FastAPI's threadpool and the rest of
+  the hub stays responsive while an agent works. A test asserts the LLM is never called on the
+  event loop.
+- **Native PDF understanding.** The profile PDF is sent to the model as a document rather than
+  run through a text extractor, which keeps the layout that separates headline, experience and
+  skills. Uploads are checked for type, signature and size (10 MB) before any call.
+- **Official API only.** The hub uses OAuth 2.0 with the `w_member_social` scope for posts and
+  turns everything else into a fast manual step.
 - **LinkedIn "little text".** The `commentary` field of the Posts API uses a markup with reserved
   characters. `to_little_text` escapes them and converts `#tags` into real hashtags, so posts are
   never silently truncated.
-- **Pluggable LLM providers.** Agents depend on a small `LLM` protocol with three
-  implementations: Claude, Gemini (free tier, for zero-cost runs) and a deterministic fake.
-  Both real providers receive the PDF natively and return schema-validated JSON. The Gemini
-  client retries overloaded models with backoff and falls back to other free-tier models.
 - **Dependency inversion for testability.** Because agents only see the `LLM` protocol, `FakeLLM`
   makes the whole suite deterministic and offline, the Claude request shape is verified against a
   mocked transport, and the LinkedIn client is tested with `httpx.MockTransport`.
-- **Server-side fallbacks.** Claude requests opt into server-side refusal fallbacks, so a
-  declined request is retried on a fallback model inside the same call.
 
 ## Tech stack
 
 | Layer | Choice |
 |---|---|
 | Language | Python 3.12 |
-| Web | FastAPI, Jinja2, vanilla JS |
+| Web | FastAPI, Jinja2, vanilla JS (no build step) |
 | Persistence | SQLModel on SQLite |
-| LLM | Pluggable: Claude Opus 5.5 (Anthropic SDK) or Gemini (google-genai, free tier) |
+| LLM | Pluggable: Gemini (google-genai, free tier) or Claude Opus 5.5 (Anthropic SDK) |
 | Integrations | LinkedIn OAuth 2.0 + Posts API (httpx) |
 | Quality | pytest, ruff, GitHub Actions |
 
@@ -136,8 +194,8 @@ stateDiagram-v2
 ### Prerequisites
 
 - Python 3.12+
-- An LLM key: a free [Gemini API key](https://aistudio.google.com/apikey), or an Anthropic
-  account (`ant auth login` or `ANTHROPIC_API_KEY`)
+- An LLM key: a free [Gemini API key](https://aistudio.google.com/apikey) (no credit card), or
+  an Anthropic account (`ant auth login` or `ANTHROPIC_API_KEY`)
 - Optional: a LinkedIn developer app, for automatic posting
 
 ### Install and run
@@ -147,23 +205,35 @@ git clone https://github.com/Vazc0-0/linkedin-agent-hub.git
 cd linkedin-agent-hub
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+python -m pip install -e ".[dev]"
 cp .env.example .env               # Windows: copy .env.example .env
-# in .env: LLM_PROVIDER=gemini + GEMINI_API_KEY (free), or LLM_PROVIDER=claude + ANTHROPIC_API_KEY
-uvicorn app.main:app --reload
+# in .env: GEMINI_API_KEY=<your free key>   (Gemini is the default provider)
+python -m uvicorn app.main:app
 ```
 
 Open <http://localhost:8000>.
 
+> **Windows note.** Run tools as modules (`python -m pip`, `python -m uvicorn`,
+> `python -m pytest`) instead of the `.exe` launchers in `.venv\Scripts`. Some Windows
+> security policies (App Control, Smart App Control) block those launchers, while `python.exe`
+> itself is allowed. Without activating the environment, use `.venv\Scripts\python.exe -m ...`.
+
 **Try it without an API key:** set `LLM_PROVIDER=fake` in `.env` and run
-`python -m scripts.seed_demo` to fill the queue with example drafts.
+`python -m scripts.seed_demo` to fill the queue, the profile editor and the benchmark with
+fictional example data.
+
+### Gemini free tier
+
+The free tier has per-minute and per-day request limits, and Google may use what you send on the
+free tier to improve its models. When every model is busy or out of quota, the hub says so and
+you can try again a few minutes later.
 
 ### Personalize the agents
 
 Copy [`config/persona.md`](config/persona.md) to `config/persona.local.md` and fill it with your
-positioning, real experience, stack and voice. The local file is git-ignored, so your personal
-details stay out of the repository. Agents only use facts that appear there or in the input you
-give them.
+positioning, real experience, stack and voice. The hub reads `persona.local.md` first and falls
+back to the public template. The local file is git-ignored, so your personal details stay out of
+the repository. Agents only use facts that appear there or in the input you give them.
 
 ### Connect LinkedIn (optional)
 
@@ -178,12 +248,16 @@ Access tokens last about 60 days. The hub shows when you need to reconnect.
 
 | Variable | Default | Description |
 |---|---|---|
-| `LLM_PROVIDER` | `claude` | `claude`, `gemini` (free tier) or `fake` (offline, deterministic) |
+| `LLM_PROVIDER` | `gemini` | `gemini` (free tier), `claude` or `fake` (offline, deterministic) |
 | `GEMINI_API_KEY` | | Free key from Google AI Studio |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model used by every agent |
-| `GEMINI_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite` | Tried in order when the main model is overloaded or out of quota |
-| `CLAUDE_MODEL` | `claude-opus-5-5` | Model used by every agent |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Main Gemini model |
+| `GEMINI_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-2.5-flash` | Tried in order when the main model is overloaded, slow or out of quota |
+| `CLAUDE_MODEL` | `claude-opus-5-5` | Model used when `LLM_PROVIDER=claude` |
 | `ANTHROPIC_API_KEY` | | Optional if you used `ant auth login` |
+| `PROFILE_KEYWORDS` | `Software Engineer,Python,Java,...` | Keywords the live hints look for |
+| `TARGET_ROLES` | `Software Engineer,Junior Software Engineer,Forward Deployed Engineer` | Roles for search links and the benchmark |
+| `TARGET_COMPANIES` | `Google,Microsoft,Amazon,Nubank,Itaú,...` | Companies for search links and the benchmark |
+| `TARGET_LOCATION` | `São Paulo` | Added to the role search links |
 | `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | | LinkedIn app credentials |
 | `LINKEDIN_REDIRECT_URI` | `http://localhost:8000/linkedin/callback` | Must match the app settings |
 | `LINKEDIN_API_VERSION` | `202611` | Monthly API version (`YYYYMM`) |
@@ -194,12 +268,18 @@ Access tokens last about 60 days. The hub shows when you need to reconnect.
 
 1. **Audit your profile.** In *Novo rascunho*, upload the PDF from LinkedIn (*More > Save to PDF*).
    The queue receives the audit and one rewrite per weak section.
-2. **Review.** Edit any draft inline, then approve or reject it.
-3. **Apply.** Approved posts are published automatically. For profile, comment and message drafts,
+2. **Edit section by section.** In *Meu perfil*, import the PDF, follow the live hints, ask the AI
+   for suggestions and analyze reference profiles.
+3. **Review.** In *Fila de aprovação*, edit any draft inline, then approve or reject it.
+4. **Apply.** Approved posts are published automatically. For profile, comment and message drafts,
    click **Copiar texto**, then **Abrir no LinkedIn**, paste, and mark it as applied.
 
 <details>
 <summary><b>More screenshots</b></summary>
+
+**Profile audit**
+
+<img src="docs/screenshots/profile-audit.png" alt="Approval hub showing a profile audit with a score of 58/100" width="820">
 
 **Approval queue**
 
@@ -215,30 +295,35 @@ Access tokens last about 60 days. The hub shows when you need to reconnect.
 
 ```
 app/
-├── agents/              # one module per agent, plus the shared persona prompt
+├── agents/                  # one module per agent, plus the shared persona prompt
 │   ├── base.py
 │   ├── profile_auditor.py
+│   ├── profile_importer.py
 │   ├── profile_optimizer.py
+│   ├── reference_analyst.py
 │   ├── post_writer.py
 │   └── engagement.py
 ├── services/
-│   ├── approval.py      # state machine: the only path to LinkedIn
-│   └── workflows.py     # multi-agent chains (audit -> rewrites)
-├── linkedin/client.py   # OAuth 2.0, Posts API, little-text escaping
-├── llm.py               # LLM protocol, Claude client, FakeLLM
-├── models.py            # SQLModel tables and enums
-├── main.py              # FastAPI routes
-└── web/                 # Jinja templates and CSS
-config/persona.md        # facts and voice every agent reads
-scripts/seed_demo.py     # demo data for local runs
-tests/                   # unit and HTTP tests, offline
+│   ├── approval.py          # state machine: the only path to LinkedIn
+│   ├── profile.py           # profile sections spec, validation, imports, search links
+│   └── workflows.py         # multi-agent chains (audit -> rewrites)
+├── linkedin/client.py       # OAuth 2.0, Posts API, little-text escaping
+├── llm.py                   # LLM protocol, Gemini and Claude clients, FakeLLM
+├── models.py                # SQLModel tables and enums
+├── main.py                  # FastAPI routes (hub, agents, profile and references API)
+└── web/
+    ├── templates/           # Jinja templates
+    └── static/              # CSS and profile.js (the editor)
+config/persona.md            # public persona template (persona.local.md is git-ignored)
+scripts/seed_demo.py         # fictional demo data for local runs and screenshots
+tests/                       # unit and HTTP tests, offline
 ```
 
 ## Testing
 
 ```bash
-pytest -q                 # 26 tests, no network required
-ruff check . && ruff format --check .
+python -m pytest -q       # 72 tests, no network required
+python -m ruff check . && python -m ruff format --check .
 ```
 
 CI runs the same commands on every push and pull request.
@@ -249,9 +334,11 @@ CI runs the same commands on every push and pull request.
 - [ ] Image and document posts through the Images API
 - [ ] Weekly content plan generated from a backlog of projects and studies
 - [ ] Post analytics fed back into the Post Writer
-- [ ] Track the audit score over time
+- [ ] Track the audit and editor scores over time
 
 ## Responsible use
 
 This project only uses LinkedIn's official, documented APIs and keeps a human in the loop for
-every action. It does not scrape LinkedIn, automate the website or send messages on its own.
+every action. It does not scrape LinkedIn, automate the website, read other members' profiles or
+send messages on its own. Reference profiles are provided by the owner and only their patterns
+are kept.
