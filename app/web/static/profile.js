@@ -37,11 +37,34 @@
       else if (v === true) el.setAttribute(k, "");
       else el.setAttribute(k, v);
     }
+    // Icon-only buttons still need an accessible name.
+    if (attrs.title && !attrs["aria-label"]) el.setAttribute("aria-label", attrs.title);
     for (const c of children.flat()) {
       if (c === null || c === undefined || c === false) continue;
       el.append(c instanceof Node ? c : document.createTextNode(String(c)));
     }
     return el;
+  }
+
+  // One line-icon set (lucide-style paths), 16px, 1.5 stroke, in the text colour.
+  const ICONS = {
+    up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+    down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    pin: '<path d="M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+  };
+
+  function icon(name, filled) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    for (const [k, v] of Object.entries({
+      viewBox: "0 0 24 24", width: 16, height: 16, fill: filled ? "currentColor" : "none",
+      stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round",
+      "aria-hidden": "true", class: "ico",
+    })) svg.setAttribute(k, v);
+    svg.innerHTML = ICONS[name];
+    return svg;
   }
 
   const plain = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -315,6 +338,7 @@
     const update = (v) => {
       el.textContent = `${v.length} / ${limit}`;
       el.classList.toggle("over", v.length > limit);
+      el.style.setProperty("--fill", Math.min(100, (v.length / limit) * 100) + "%");
     };
     update(value || "");
     return { el, update };
@@ -357,7 +381,7 @@
           changed(key);
           body.querySelectorAll(".entry")[data[key].length - 1]?.querySelector("input")?.focus();
         },
-      }, "+ Adicionar"));
+      }, icon("plus"), "Adicionar"));
     } else if (spec.kind === "form") {
       body.append(h("div", { class: "grid2" }, spec.fields.map((f) => renderField(key, data[key], f))));
     } else {
@@ -425,8 +449,8 @@
       h("div", { class: "entry-head" },
         h("b", { "data-entry-title": `${key}-${i}` }, title),
         h("span", { class: "entry-tools" },
-          h("button", { type: "button", class: "icon", title: "Subir", onclick: () => move(-1) }, "↑"),
-          h("button", { type: "button", class: "icon", title: "Descer", onclick: () => move(1) }, "↓"),
+          h("button", { type: "button", class: "icon", title: "Subir", onclick: () => move(-1) }, icon("up")),
+          h("button", { type: "button", class: "icon", title: "Descer", onclick: () => move(1) }, icon("down")),
           h("button", {
             type: "button", class: "icon danger", title: "Remover", onclick: () => {
               if (!confirm(`Remover “${title}”?`)) return;
@@ -434,7 +458,7 @@
               renderBody(key);
               changed(key);
             },
-          }, "✕"))),
+          }, icon("x")))),
       h("div", { class: "grid2" }, spec.fields.map((f) => renderField(key, entry, f, i))),
       h("div", { class: "suggestion-slot", "data-slot": `${key}-${i}` }));
   }
@@ -457,7 +481,7 @@
             draw();
             changed(key);
           },
-        }, s.pinned ? "★" : "☆"),
+        }, icon("pin", s.pinned)),
         s.name,
         h("button", {
           type: "button", class: "icon", title: "Subir", onclick: () => {
@@ -466,14 +490,14 @@
             draw();
             changed(key);
           },
-        }, "↑"),
+        }, icon("up")),
         h("button", {
           type: "button", class: "icon danger", title: "Remover", onclick: () => {
             list.splice(i, 1);
             draw();
             changed(key);
           },
-        }, "✕"))));
+        }, icon("x")))));
       info.textContent = `${list.length} / ${spec.max_items} competências · ${list.filter((s) => s.pinned).length} / ${spec.max_pinned} fixadas`;
     };
     const input = h("input", { placeholder: "Digite uma competência e aperte Enter (ou cole uma lista separada por vírgulas)" });
@@ -531,7 +555,7 @@
                 setTimeout(() => (e.target.textContent = "Copiar"), 1500);
               },
             }, "Copiar"),
-            h("a", { class: "btn ghost small", href: spec.edit_url, target: "_blank", rel: "noopener" }, "Editar no LinkedIn ↗"))),
+            h("a", { class: "btn ghost small", href: spec.edit_url, target: "_blank", rel: "noopener" }, "Editar no LinkedIn", icon("external")))),
         h("div", { class: "bar" }, h("div", { class: "bar-fill none", "data-bar": key })),
         h("p", { class: "muted" }, spec.help),
         h("div", { "data-body": key }),
@@ -725,9 +749,9 @@
   }
 
   function lengthBadge(len, limit) {
-    if (!limit) return h("small", { class: "counter" }, `${len} caracteres`);
+    if (!limit) return h("small", { class: "counter bare" },`${len} caracteres`);
     const over = len - limit;
-    return h("small", { class: "counter" + (over > 0 ? " over" : "") },
+    return h("small", { class: "counter" + (over > 0 ? " over" : ""), style: `--fill:${Math.min(100, (len / limit) * 100)}%` },
       over > 0 ? `${len} / ${limit} · ${over} caracteres acima do limite` : `${len} / ${limit}`);
   }
 
@@ -757,7 +781,7 @@
     const updateCount = () => count.replaceChildren(lengthBadge(input.value.length, limit));
     input.addEventListener("input", () => { updateCount(); fit(input); });
     updateCount();
-    const result = h("div", { class: "wb-result" });
+    const result = h("div", { class: "wb-result", "aria-live": "polite" });
     const custom = h("input", { maxlength: 500, placeholder: "Ex.: destaque mais o projeto de IA generativa e tire a parte de suporte" });
 
     const review = async () => {
@@ -846,7 +870,7 @@
 
     slot.replaceChildren(h("div", { class: "workbench" },
       h("div", { class: "entry-head" }, h("h3", {}, "Avaliar / ajustar com IA"),
-        h("button", { type: "button", class: "icon", title: "Fechar", onclick: () => slot.replaceChildren() }, "✕")),
+        h("button", { type: "button", class: "icon", title: "Fechar", onclick: () => slot.replaceChildren() }, icon("x"))),
       h("p", { class: "muted" }, "Cole qualquer texto, até maior que o limite. A IA avalia ou ajusta usando só fatos reais do seu perfil."),
       input, count,
       h("div", { class: "actions left" },
@@ -967,7 +991,7 @@
 
   function renderRefs() {
     document.getElementById("ref-links").replaceChildren(...refs.links.map((l) =>
-      h("a", { class: "chip link", href: l.url, target: "_blank", rel: "noopener" }, l.label + " ↗")));
+      h("a", { class: "chip link", href: l.url, target: "_blank", rel: "noopener" }, l.label, icon("external"))));
 
     const bench = document.getElementById("ref-bench");
     const b = refs.benchmark;
@@ -992,7 +1016,7 @@
             refs.notes = refs.notes.filter((x) => x.id !== n.id);
             renderRefs();
           },
-        }, "✕")),
+        }, icon("x"))),
       h("p", {}, n.summary),
       n.keywords.length && h("div", { class: "chips" }, n.keywords.map((k) => h("span", { class: "chip" }, k))),
       h("details", {}, h("summary", {}, `${n.patterns.length} padrões`),
@@ -1017,8 +1041,16 @@
   // Deep links such as /profile#sec-about open on that section.
   const fromHash = location.hash.replace("#sec-", "");
   if (SPEC[fromHash]) current = fromHash;
+  // /profile?avaliar=about opens the "evaluate with AI" panel of that section.
+  const evaluate = new URLSearchParams(location.search).get("avaliar");
+  if (SPEC[evaluate] && AI.has(evaluate)) current = evaluate;
   focusSection(current);
   loadRefs().then(() => {
+    if (SPEC[evaluate] && AI.has(evaluate)) {
+      openWorkbench(evaluate);
+      document.getElementById(`sec-${evaluate}`).scrollIntoView();
+      return;
+    }
     const target = location.hash && document.querySelector(location.hash);
     if (target) target.scrollIntoView();
   });

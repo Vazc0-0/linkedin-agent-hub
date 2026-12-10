@@ -136,9 +136,24 @@ validation on the server.
   many characters are over the limit). *Avaliar com IA* returns a structured review; the quick
   buttons rewrite the text for a goal, and *Encurtar para o limite* retries once if the model
   misses the limit. Results show before and after with a word-level diff, and can be used in the
-  draft, evaluated again or sent to the queue.
+  draft, evaluated again or sent to the queue. Open it straight from a link with
+  `/profile?avaliar=about` (any section key works).
 - **Import.** *Importar do PDF* extracts every section from LinkedIn's PDF export; *Importar da
   última auditoria* reuses the text the auditor already extracted.
+
+<p align="center">
+<img src="docs/screenshots/profile-evaluate.png" alt="Evaluate and adjust panel open on the About section, with the character-limit ruler and quick rewrites" width="860">
+</p>
+
+### Interface
+
+The front end is server-rendered Jinja, vanilla JS and one CSS file, with no build step and no
+external fonts or CDNs. It uses neutral graphite surfaces with one ink-teal accent, system fonts
+with a monospaced face for scores and counters, and a 4px spacing grid. Every field with a
+LinkedIn limit has a thin ruler under it that fills toward the limit and turns red past it.
+Rewrites are shown like proof marks: cuts struck through in red, insertions underlined in teal.
+Keyboard focus is always visible, async results are announced to screen readers, and the
+layout works down to 375px wide.
 
 ## References without scraping
 

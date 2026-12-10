@@ -4,8 +4,9 @@
 {% block content %}
 <div class="profile-layout">
   <aside class="pnav">
+    <h1 class="page-title">Meu perfil</h1>
     <div class="overall">
-      <div class="ring" id="overall-ring"><span id="overall-score">0</span></div>
+      <div class="ring" id="overall-ring" role="img" aria-label="Força do perfil"><span id="overall-score">0</span></div>
       <div>
         <b>Força do perfil</b>
         <p class="muted" id="overall-hint">Calculada enquanto você digita.</p>
@@ -33,7 +34,7 @@
     </div>
   </aside>
 </div>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script id="boot" type="application/json">{{ boot | tojson }}</script>
 <script src="/static/profile.js"></script>
 {% endblock %}

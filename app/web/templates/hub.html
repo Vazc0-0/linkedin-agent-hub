@@ -1,71 +1,83 @@
 {% extends "base.html" %}
+{% block main_class %}wide-main{% endblock %}
 {% block content %}
-{% if flash %}<div class="flash {% if flash_error %}flash-error{% endif %}">{{ flash }}</div>{% endif %}
+{% set names = {"pending":"Pendentes","approved":"Aprovados","done":"Concluídos","rejected":"Rejeitados","failed":"Falhas"} %}
+<div class="queue-layout">
+  <aside class="rail">
+    <h1 class="page-title">Fila de aprovação</h1>
+    <p class="muted">Nada sai para o LinkedIn sem o seu ok.</p>
+    <nav class="tabs" aria-label="Status">
+      {% for s in statuses %}
+        <a href="/?status={{ s.value }}" class="tab {% if s == selected %}active{% endif %}" {% if s == selected %}aria-current="page"{% endif %}>
+          {{ names[s.value] }}
+          <span class="count">{{ counts.get(s, 0) }}</span>
+        </a>
+      {% endfor %}
+    </nav>
+    <div class="linkedin">
+      {% if linkedin_connected %}<span class="conn on"><span class="dot good"></span>LinkedIn conectado</span>
+      {% elif linkedin_configured %}<a href="/linkedin/connect" class="btn">Conectar LinkedIn</a>
+      {% else %}<span class="conn"><span class="dot"></span>LinkedIn não configurado (.env)</span>{% endif %}
+    </div>
+  </aside>
 
-<section class="status-bar">
-  <div class="tabs">
-    {% for s in statuses %}
-      <a href="/?status={{ s.value }}" class="tab {% if s == selected %}active{% endif %}">
-        {{ {"pending":"Pendentes","approved":"Aprovados","done":"Concluídos","rejected":"Rejeitados","failed":"Falhas"}[s.value] }}
-        <span class="count">{{ counts.get(s, 0) }}</span>
-      </a>
-    {% endfor %}
-  </div>
-  <div class="linkedin">
-    {% if linkedin_connected %}<span class="ok">LinkedIn conectado</span>
-    {% elif linkedin_configured %}<a href="/linkedin/connect" class="btn">Conectar LinkedIn</a>
-    {% else %}<span class="muted">LinkedIn não configurado (.env)</span>{% endif %}
-  </div>
-</section>
+  <section class="feed" aria-label="{{ names[selected.value] }}">
+    {% if flash %}<div class="flash {% if flash_error %}flash-error{% endif %}" role="{{ 'alert' if flash_error else 'status' }}">{{ flash }}</div>{% endif %}
 
-{% if not actions %}
-  <p class="empty">Nada aqui. <a href="/new">Peça um rascunho aos agentes.</a></p>
-{% endif %}
-
-{% for a in actions %}
-<article class="card">
-  <header>
-    <span class="badge {{ a.kind.value }}">{{ a.kind.label }}</span>
-    <h2>{{ a.title }}</h2>
-    {% if a.kind.value == "profile_audit" %}{% set score = a.title.split(": ")[-1].split("/")[0] | int %}
-      <span class="score {{ 'good' if score >= 75 else ('mid' if score >= 50 else 'low') }}">{{ score }}</span>
-    {% endif %}
-    <span class="muted">{{ a.agent }} · {{ a.created_at.strftime("%d/%m %H:%M") }}</span>
-  </header>
-
-  {% if a.target %}<p class="target">Alvo: {% if a.target.startswith("http") %}<a href="{{ a.target }}" target="_blank" rel="noopener">{{ a.target }}</a>{% else %}{{ a.target }}{% endif %}</p>{% endif %}
-  {% if a.error %}<p class="error">{{ a.error }}</p>{% endif %}
-
-  {% if a.status.value in ["pending", "failed"] %}
-    <form method="post" action="/actions/{{ a.id }}/edit">
-      <textarea id="content-{{ a.id }}" name="content" rows="10" {% if a.kind.value == "post" %}data-count="count-{{ a.id }}"{% endif %}>{{ a.content }}</textarea>
-      {% if a.kind.value == "post" %}<small id="count-{{ a.id }}" class="counter"></small>{% endif %}
-      <div class="actions">
-        <button type="submit" class="btn ghost">Salvar edição</button>
-        <button type="submit" formaction="/actions/{{ a.id }}/reject" class="btn danger">Rejeitar</button>
-        <button type="submit" formaction="/actions/{{ a.id }}/approve" class="btn ok">
-          {% if a.kind.value == "post" and linkedin_connected %}Aprovar e publicar{% elif a.kind.value == "profile_audit" %}Aceitar recomendações{% else %}Aprovar{% endif %}
-        </button>
+    {% if not actions %}
+      <div class="empty">
+        <p>Nenhum rascunho em {{ names[selected.value] | lower }}</p>
+        <a class="btn" href="/new">Pedir um rascunho aos agentes</a>
       </div>
-    </form>
-  {% else %}
-    <textarea id="content-{{ a.id }}" rows="8" readonly>{{ a.content }}</textarea>
-    {% if a.status.value == "approved" %}
-      <div class="actions">
-        <button type="button" class="btn ghost" data-copy="content-{{ a.id }}">Copiar texto</button>
-        {% if a.kind.value == "post" %}
-          {% if linkedin_connected %}<form method="post" action="/actions/{{ a.id }}/publish"><button class="btn ok">Publicar agora</button></form>{% endif %}
-        {% else %}
-          <a class="btn ghost" target="_blank" rel="noopener" href="{{ a.target if a.target.startswith('http') else ('https://www.linkedin.com/messaging/' if a.kind.value == 'dm_reply' else 'https://www.linkedin.com/in/me/') }}">Abrir no LinkedIn</a>
-          <form method="post" action="/actions/{{ a.id }}/done"><button class="btn ok">{% if a.kind.value == "profile_audit" %}Marcar como revisada{% else %}Já apliquei{% endif %}</button></form>
+    {% endif %}
+
+    {% for a in actions %}
+    <article class="card">
+      <header>
+        <span class="badge {{ a.kind.value }}">{{ a.kind.label }}</span>
+        <span class="meta">{{ a.agent }} · {{ a.created_at.strftime("%d/%m %H:%M") }}</span>
+        {% if a.kind.value == "profile_audit" %}{% set score = a.title.split(": ")[-1].split("/")[0] | int %}
+          <span class="score {{ 'good' if score >= 75 else ('mid' if score >= 50 else 'low') }}" aria-label="Nota {{ score }} de 100">{{ score }}</span>
         {% endif %}
-      </div>
-    {% endif %}
-    {% if a.external_id %}<p class="muted">Post: {{ a.external_id }}</p>{% endif %}
-  {% endif %}
+      </header>
+      <h2>{{ a.title }}</h2>
+      {% if a.kind.value == "profile_audit" %}<div class="bar"><div class="bar-fill {{ 'good' if score >= 75 else ('mid' if score >= 50 else 'low') }}" style="width:{{ score }}%"></div></div>{% endif %}
 
-  {% if a.rationale %}<details {% if a.kind.value == "profile_audit" %}open{% endif %}><summary>{% if a.kind.value == "profile_audit" %}Nota por critério{% else %}Por que o agente sugeriu isso{% endif %}</summary><pre>{{ a.rationale }}</pre></details>{% endif %}
-  {% if a.context %}<details><summary>Entrada usada</summary><pre>{{ a.context }}</pre></details>{% endif %}
-</article>
-{% endfor %}
+      {% if a.target %}<p class="target">Alvo: {% if a.target.startswith("http") %}<a href="{{ a.target }}" target="_blank" rel="noopener">{{ a.target }}</a>{% else %}{{ a.target }}{% endif %}</p>{% endif %}
+      {% if a.error %}<p class="error">{{ a.error }}</p>{% endif %}
+
+      {% if a.status.value in ["pending", "failed"] %}
+        <form method="post" action="/actions/{{ a.id }}/edit">
+          <textarea id="content-{{ a.id }}" name="content" rows="10" aria-label="Texto do rascunho" {% if a.kind.value == "post" %}data-count="count-{{ a.id }}"{% endif %}>{{ a.content }}</textarea>
+          {% if a.kind.value == "post" %}<small id="count-{{ a.id }}" class="counter"></small>{% endif %}
+          <div class="actions">
+            <button type="submit" class="btn">Salvar edição</button>
+            <button type="submit" formaction="/actions/{{ a.id }}/reject" class="btn danger">Rejeitar</button>
+            <button type="submit" formaction="/actions/{{ a.id }}/approve" class="btn ok">
+              {% if a.kind.value == "post" and linkedin_connected %}Aprovar e publicar{% elif a.kind.value == "profile_audit" %}Aceitar recomendações{% else %}Aprovar{% endif %}
+            </button>
+          </div>
+        </form>
+      {% else %}
+        <textarea id="content-{{ a.id }}" rows="8" readonly aria-label="Texto do rascunho">{{ a.content }}</textarea>
+        {% if a.status.value == "approved" %}
+          <div class="actions">
+            <button type="button" class="btn" data-copy="content-{{ a.id }}">Copiar texto</button>
+            {% if a.kind.value == "post" %}
+              {% if linkedin_connected %}<form method="post" action="/actions/{{ a.id }}/publish"><button class="btn ok">Publicar agora</button></form>{% endif %}
+            {% else %}
+              <a class="btn" target="_blank" rel="noopener" href="{{ a.target if a.target.startswith('http') else ('https://www.linkedin.com/messaging/' if a.kind.value == 'dm_reply' else 'https://www.linkedin.com/in/me/') }}">Abrir no LinkedIn</a>
+              <form method="post" action="/actions/{{ a.id }}/done"><button class="btn ok">{% if a.kind.value == "profile_audit" %}Marcar como revisada{% else %}Já apliquei{% endif %}</button></form>
+            {% endif %}
+          </div>
+        {% endif %}
+        {% if a.external_id %}<p class="muted">Post: {{ a.external_id }}</p>{% endif %}
+      {% endif %}
+
+      {% if a.rationale %}<details {% if a.kind.value == "profile_audit" %}open{% endif %}><summary>{% if a.kind.value == "profile_audit" %}Nota por critério{% else %}Por que o agente sugeriu isso{% endif %}</summary><pre>{{ a.rationale }}</pre></details>{% endif %}
+      {% if a.context %}<details><summary>Entrada usada</summary><pre>{{ a.context }}</pre></details>{% endif %}
+    </article>
+    {% endfor %}
+  </section>
+</div>
 {% endblock %}
