@@ -743,9 +743,20 @@
   }
 
   function diffView(parts, side) {
-    return h("pre", { class: "diff" }, parts
-      .filter((p) => p.op === "same" || (side === "old" ? p.op === "del" : p.op === "add"))
-      .map((p) => (p.op === "same" ? p.text : h(side === "old" ? "del" : "ins", {}, p.text))));
+    const mark = side === "old" ? "del" : "add";
+    const seq = parts.filter((p) => p.op === "same" || p.op === mark);
+    // A lone space between two changed words joins them, so a changed phrase reads as one mark.
+    const runs = [];
+    seq.forEach((p, i) => {
+      const glue = p.op === "same" && /^[ \t]+$/.test(p.text) &&
+        seq[i - 1]?.op === mark && seq[i + 1]?.op === mark;
+      const op = glue ? mark : p.op;
+      const last = runs[runs.length - 1];
+      if (last && last.op === op) last.text += p.text;
+      else runs.push({ op, text: p.text });
+    });
+    return h("pre", { class: "diff" },
+      runs.map((p) => (p.op === "same" ? p.text : h(side === "old" ? "del" : "ins", {}, p.text))));
   }
 
   function lengthBadge(len, limit) {
