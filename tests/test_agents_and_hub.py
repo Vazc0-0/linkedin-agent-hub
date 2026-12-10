@@ -72,3 +72,31 @@ def test_audit_endpoint_queues_report_and_rewrites(client, session):
     assert r.status_code == 200 and "2 rascunho" in r.text
     kinds = {a.kind for a in session.exec(select(Action)).all()}
     assert kinds == {ActionKind.PROFILE_AUDIT, ActionKind.PROFILE_UPDATE}
+
+
+MINIMAL_PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+
+
+def test_pdf_audit_sends_the_pdf_and_rewrites_from_extracted_text(fake_llm):
+    from app.services.workflows import audit_profile_pdf
+
+    report, *rewrites = audit_profile_pdf(fake_llm, MINIMAL_PDF, "perfil.pdf")
+    assert fake_llm.calls[0]["pdfs"] == 1
+    assert report.context == "PDF enviado: perfil.pdf"
+    # the optimizer gets the section text the auditor extracted from the PDF
+    assert "rascunho de exemplo" in fake_llm.calls[1]["prompt"]
+    assert len(rewrites) == 1
+
+
+def test_pdf_upload_endpoint(client, session):
+    files = {"pdf": ("perfil.pdf", MINIMAL_PDF, "application/pdf")}
+    r = client.post("/agents/audit-pdf", files=files)
+    assert r.status_code == 200 and "2 rascunho" in r.text
+    assert len(session.exec(select(Action)).all()) == 2
+
+
+def test_pdf_upload_rejects_non_pdf(client, session):
+    files = {"pdf": ("foto.png", b"\x89PNG...", "image/png")}
+    r = client.post("/agents/audit-pdf", files=files)
+    assert "PDF inválido" in r.text
+    assert session.exec(select(Action)).all() == []

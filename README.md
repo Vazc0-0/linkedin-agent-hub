@@ -1,91 +1,247 @@
+<div align="center">
+
 # LinkedIn Agent Hub
 
-A small multi-agent system that manages a LinkedIn presence **with a human in the loop**.
-AI agents draft posts, profile improvements, comments and message replies; every draft lands
-in an approval hub where the owner edits, approves or rejects it. Nothing reaches LinkedIn
-without an explicit approval.
+**A multi-agent assistant that runs a LinkedIn presence, with a human approving every action.**
 
-> Built as a portfolio project for Software Engineer / Forward Deployed Engineer roles:
-> it shows LLM integration with structured outputs, an OAuth integration with a real
-> third-party API, an explicit state machine, and a pragmatic answer to API limits.
+[![CI](https://github.com/Vazc0-0/linkedin-agent-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/Vazc0-0/linkedin-agent-hub/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.12+-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![Claude](https://img.shields.io/badge/LLM-Claude%20Opus%205.5-D97757)
+![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230)
 
-![Approval hub](docs/screenshots/hub.png)
+<img src="docs/screenshots/profile-audit.png" alt="Approval hub showing a profile audit with a score of 58/100" width="820">
 
-## How it works
+</div>
 
+---
+
+## Overview
+
+Keeping a LinkedIn profile sharp and posting consistently takes time that engineers would rather
+spend building. **LinkedIn Agent Hub** delegates that work to a team of AI agents while keeping
+the owner fully in control:
+
+- **Agents draft.** Posts about projects and studies, a scored audit of the profile, rewrites of
+  weak sections, thoughtful comments and replies to messages.
+- **A human decides.** Every draft lands in an approval queue where it can be edited, approved or
+  rejected. Nothing is published, sent or applied without an explicit approval.
+- **The official API executes.** Approved posts go out through LinkedIn's Posts API. Actions the
+  API does not allow become one-click manual steps instead of risky browser automation.
+
+## Features
+
+| | |
+|---|---|
+| **Profile audit from PDF** | Upload LinkedIn's *Save to PDF* export. The auditor scores the profile 0-100 against seven recruiter criteria and lists prioritized changes. |
+| **Agent chaining** | The audit automatically triggers the Profile Optimizer for every weak section, so a diagnosis arrives with ready-to-paste rewrites. |
+| **Post drafting** | Turns a project, achievement or study into a structured post: hook, problem, decisions, result and a question that invites comments. |
+| **Engagement** | Drafts comments that add an insight instead of "Great post!", and replies to recruiter messages. |
+| **Approval hub** | One queue for everything, with status tabs, inline editing, the agent's rationale and the input it worked from. |
+| **Grounded in real facts** | Every agent reads a single persona file and is instructed never to invent experience, numbers or employers. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Inputs
+        PDF[Profile PDF]
+        SRC[Project / study]
+        TXT[Post or DM text]
+    end
+
+    subgraph Agents["Agents (Claude, structured output)"]
+        AUD[Profile Auditor]
+        OPT[Profile Optimizer]
+        PW[Post Writer]
+        ENG[Engagement]
+    end
+
+    PDF --> AUD -- weak sections --> OPT
+    SRC --> PW
+    TXT --> ENG
+
+    AUD & OPT & PW & ENG --> Q[(Approval queue)]
+    Q --> HUB{{Owner reviews in the hub}}
+    HUB -- post approved --> API[LinkedIn Posts API]
+    HUB -- profile / comment / DM approved --> MAN[Copy-ready text + deep link]
 ```
- you (inputs)            agents (Claude)               approval hub                  LinkedIn
- ───────────             ───────────────               ────────────                  ────────
- project / study  ──▶  Post Writer        ─┐
- full profile     ──▶  Profile Auditor ─▶ Optimizer ─┤
- profile section  ──▶  Profile Optimizer  ─┼──▶  PENDING ──edit/approve──▶ APPROVED ──▶ Posts API (auto)
- post / DM text   ──▶  Engagement         ─┘        │                         │
-                                                   reject                     └──▶ copy + "open on LinkedIn"
-                                                    ▼                              (profile, comments, DMs)
-                                                REJECTED                               ▼
-                                                                                      DONE
+
+### Approval workflow
+
+The workflow is an explicit state machine in [`app/services/approval.py`](app/services/approval.py).
+It is the only code path that can reach LinkedIn, and the web layer can call nothing else.
+Invalid transitions return `409 Conflict`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: agent drafts
+    Pending --> Pending: edit
+    Pending --> Rejected: reject
+    Pending --> Approved: approve
+    Approved --> Done: post published via API
+    Approved --> Done: owner applied it manually
+    Approved --> Failed: API error
+    Failed --> Approved: retry
+    Failed --> Rejected: reject
 ```
 
-| Agent | Produces | How it reaches LinkedIn |
-|---|---|---|
-| **Post Writer** | Posts about projects, achievements and studies, with hook, story, CTA and hashtags | Published through the official Posts API after approval |
-| **Profile Auditor** | Scores the whole profile 0-100 against 7 recruiter criteria, lists prioritized changes, then hands weak sections to the Profile Optimizer | Report in the hub; rewrites follow as separate drafts |
-| **Profile Optimizer** | Headline, About, Experience and Skills rewrites tuned for recruiter search | Copy-ready text + link (no public API for profile edits) |
-| **Engagement** | Comments on posts and replies to direct messages | Copy-ready text + link (comment and messaging APIs are partner-only) |
+### Agents
 
-Every agent reads [`config/persona.md`](config/persona.md), the single source of truth for
-positioning, real facts and voice, and is instructed never to invent experience.
+| Agent | Input | Output | Reaches LinkedIn via |
+|---|---|---|---|
+| **Profile Auditor** | Profile PDF or pasted sections | Score 0-100, per-criterion findings, prioritized changes, extracted section text | Report in the hub |
+| **Profile Optimizer** | One profile section | Rewrite tuned for recruiter search, list of changes, keywords | Copy + deep link (no public profile API) |
+| **Post Writer** | Project, achievement or study | Post with hashtags and the reasoning behind its angle | **Posts API, automatically after approval** |
+| **Engagement** | A post, or a message thread | Comment or reply with rationale | Copy + deep link (partner-only APIs) |
 
-## Design decisions
+## Engineering decisions
 
-- **Approval is the only path out.** `app/services/approval.py` is a small state machine
-  (`PENDING → APPROVED → DONE`, plus `REJECTED` and a retryable `FAILED`). The web layer can
-  only call these transitions; invalid ones return `409`.
-- **Official API only.** Browser automation of LinkedIn violates its terms and risks an
-  account ban, so actions the API does not allow become one-click manual steps instead.
-- **Structured outputs.** Agents ask Claude for Pydantic-validated JSON
-  (`client.beta.messages.parse`), so the hub never parses free text. Server-side fallbacks
-  are enabled in case a request is declined.
-- **Testable by design.** Agents depend on a tiny `LLM` protocol; `FakeLLM` makes the suite
-  run offline and deterministic. The LinkedIn client is tested with `httpx.MockTransport`.
-- **Little Text.** LinkedIn's `commentary` field uses a markup with reserved characters;
-  `to_little_text` escapes them and converts `#tags` into real hashtags.
+- **Structured outputs over free text.** Agents call Claude through
+  `client.beta.messages.parse` with Pydantic schemas, so every response is validated before it
+  touches the database. Refusals and truncated responses raise a typed `LLMError` that the hub
+  shows to the user.
+- **Native PDF understanding.** The profile PDF is sent to Claude as a `document` block rather
+  than run through a text extractor, which keeps the layout that separates headline, experience
+  and skills. Uploads are checked for type, signature and size (10 MB) before any call.
+- **Official API only.** Automating the LinkedIn website breaks its User Agreement and can get the
+  account restricted. The hub uses OAuth 2.0 with the `w_member_social` scope for posts and turns
+  everything else into a fast manual step.
+- **LinkedIn "little text".** The `commentary` field of the Posts API uses a markup with reserved
+  characters. `to_little_text` escapes them and converts `#tags` into real hashtags, so posts are
+  never silently truncated.
+- **Dependency inversion for testability.** Agents depend on a small `LLM` protocol. `FakeLLM`
+  makes the whole suite deterministic and offline, the Claude request shape is verified against a
+  mocked transport, and the LinkedIn client is tested with `httpx.MockTransport`.
+- **Server-side fallbacks.** Claude requests opt into server-side refusal fallbacks, so a
+  declined request is retried on a fallback model inside the same call.
 
-## Stack
+## Tech stack
 
-Python 3.12 · FastAPI · SQLModel (SQLite) · Jinja2 · Anthropic SDK (Claude Opus 5.5) · httpx · pytest · ruff · GitHub Actions
+| Layer | Choice |
+|---|---|
+| Language | Python 3.12 |
+| Web | FastAPI, Jinja2, vanilla JS |
+| Persistence | SQLModel on SQLite |
+| LLM | Anthropic SDK, Claude Opus 5.5 |
+| Integrations | LinkedIn OAuth 2.0 + Posts API (httpx) |
+| Quality | pytest, ruff, GitHub Actions |
 
-## Run locally
+## Getting started
+
+### Prerequisites
+
+- Python 3.12+
+- An Anthropic account (`ant auth login`) or an `ANTHROPIC_API_KEY`
+- Optional: a LinkedIn developer app, for automatic posting
+
+### Install and run
 
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e '.[dev]'
-cp .env.example .env            # Windows: copy .env.example .env
-ant auth login                  # or set ANTHROPIC_API_KEY in .env
+git clone https://github.com/Vazc0-0/linkedin-agent-hub.git
+cd linkedin-agent-hub
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+cp .env.example .env               # Windows: copy .env.example .env
+ant auth login                     # or set ANTHROPIC_API_KEY in .env
 uvicorn app.main:app --reload
 ```
 
-Open http://localhost:8000. To try it without an API key, set `LLM_PROVIDER=fake`;
-`python -m scripts.seed_demo` fills the queue with example drafts.
+Open <http://localhost:8000>.
 
-### Connect LinkedIn (optional, for auto-publishing posts)
+**Try it without an API key:** set `LLM_PROVIDER=fake` in `.env` and run
+`python -m scripts.seed_demo` to fill the queue with example drafts.
 
-1. Create an app at https://www.linkedin.com/developers/apps.
-2. Under **Products**, add *Share on LinkedIn* and *Sign In with LinkedIn using OpenID Connect*.
+### Personalize the agents
+
+Edit [`config/persona.md`](config/persona.md) with your positioning, real experience, stack and
+voice. Agents only use facts that appear there or in the input you give them.
+
+### Connect LinkedIn (optional)
+
+1. Create an app at <https://www.linkedin.com/developers/apps>.
+2. Under **Products**, add **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect**.
 3. Under **Auth**, add the redirect URL `http://localhost:8000/linkedin/callback`.
 4. Put the Client ID and Client Secret in `.env`, restart, and click **Conectar LinkedIn** in the hub.
 
-Tokens last about 60 days; reconnect when the hub says so.
+Access tokens last about 60 days. The hub shows when you need to reconnect.
 
-## Tests
+### Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_PROVIDER` | `claude` | `claude` or `fake` (offline, deterministic) |
+| `CLAUDE_MODEL` | `claude-opus-5-5` | Model used by every agent |
+| `ANTHROPIC_API_KEY` | | Optional if you used `ant auth login` |
+| `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | | LinkedIn app credentials |
+| `LINKEDIN_REDIRECT_URI` | `http://localhost:8000/linkedin/callback` | Must match the app settings |
+| `LINKEDIN_API_VERSION` | `202611` | Monthly API version (`YYYYMM`) |
+| `DATABASE_URL` | `sqlite:///./hub.db` | Any SQLAlchemy URL |
+| `CONTENT_LANGUAGE` | `pt-BR` | Language of generated content (`pt-BR` or `en`) |
+
+## Usage
+
+1. **Audit your profile.** In *Novo rascunho*, upload the PDF from LinkedIn (*More > Save to PDF*).
+   The queue receives the audit and one rewrite per weak section.
+2. **Review.** Edit any draft inline, then approve or reject it.
+3. **Apply.** Approved posts are published automatically. For profile, comment and message drafts,
+   click **Copiar texto**, then **Abrir no LinkedIn**, paste, and mark it as applied.
+
+<details>
+<summary><b>More screenshots</b></summary>
+
+**Approval queue**
+
+<img src="docs/screenshots/hub.png" alt="Approval queue with drafts from every agent" width="820">
+
+**Creating drafts**
+
+<img src="docs/screenshots/new-draft.png" alt="Forms for each agent, including the PDF upload" width="820">
+
+</details>
+
+## Project structure
+
+```
+app/
+├── agents/              # one module per agent, plus the shared persona prompt
+│   ├── base.py
+│   ├── profile_auditor.py
+│   ├── profile_optimizer.py
+│   ├── post_writer.py
+│   └── engagement.py
+├── services/
+│   ├── approval.py      # state machine: the only path to LinkedIn
+│   └── workflows.py     # multi-agent chains (audit -> rewrites)
+├── linkedin/client.py   # OAuth 2.0, Posts API, little-text escaping
+├── llm.py               # LLM protocol, Claude client, FakeLLM
+├── models.py            # SQLModel tables and enums
+├── main.py              # FastAPI routes
+└── web/                 # Jinja templates and CSS
+config/persona.md        # facts and voice every agent reads
+scripts/seed_demo.py     # demo data for local runs
+tests/                   # unit and HTTP tests, offline
+```
+
+## Testing
 
 ```bash
-pytest -q && ruff check . && ruff format --check .
+pytest -q                 # 26 tests, no network required
+ruff check . && ruff format --check .
 ```
+
+CI runs the same commands on every push and pull request.
 
 ## Roadmap
 
-- Scheduling approved posts for the best time of day
-- Image and document posts (Images API)
-- Weekly content plan generated from a backlog of projects and studies
-- Analytics on published posts to feed back into the Post Writer
+- [ ] Schedule approved posts for the best time of day
+- [ ] Image and document posts through the Images API
+- [ ] Weekly content plan generated from a backlog of projects and studies
+- [ ] Post analytics fed back into the Post Writer
+- [ ] Track the audit score over time
+
+## Responsible use
+
+This project only uses LinkedIn's official, documented APIs and keeps a human in the loop for
+every action. It does not scrape LinkedIn, automate the website or send messages on its own.

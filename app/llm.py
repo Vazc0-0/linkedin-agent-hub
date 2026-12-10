@@ -6,8 +6,10 @@ for ``FakeLLM`` in tests or in an offline demo.
 
 from __future__ import annotations
 
+import base64
 import types
 import typing
+from collections.abc import Sequence
 from enum import Enum
 from typing import Protocol, TypeVar
 
@@ -24,7 +26,9 @@ class LLMError(RuntimeError):
 
 
 class LLM(Protocol):
-    def generate(self, *, system: str, prompt: str, schema: type[T]) -> T: ...
+    def generate(
+        self, *, system: str, prompt: str, schema: type[T], pdfs: Sequence[bytes] = ()
+    ) -> T: ...
 
 
 class ClaudeLLM:
@@ -34,13 +38,28 @@ class ClaudeLLM:
         self.model = model
         self.client = client or anthropic.Anthropic()
 
-    def generate(self, *, system: str, prompt: str, schema: type[T]) -> T:
+    def generate(
+        self, *, system: str, prompt: str, schema: type[T], pdfs: Sequence[bytes] = ()
+    ) -> T:
+        # PDFs go first as document blocks: Claude reads text and layout natively.
+        content = [
+            {
+                "type": "document",
+                "source": {
+                    "type": "base64",
+                    "media_type": "application/pdf",
+                    "data": base64.standard_b64encode(pdf).decode(),
+                },
+            }
+            for pdf in pdfs
+        ]
+        content.append({"type": "text", "text": prompt})
         try:
             response = self.client.beta.messages.parse(
                 model=self.model,
                 max_tokens=16000,
                 system=system,
-                messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": content}],
                 output_format=schema,
                 output_config={"effort": "medium"},
                 # If a safety classifier declines, retry on a fallback model in the same call.
@@ -67,8 +86,12 @@ class FakeLLM:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
-    def generate(self, *, system: str, prompt: str, schema: type[T]) -> T:
-        self.calls.append({"system": system, "prompt": prompt, "schema": schema.__name__})
+    def generate(
+        self, *, system: str, prompt: str, schema: type[T], pdfs: Sequence[bytes] = ()
+    ) -> T:
+        self.calls.append(
+            {"system": system, "prompt": prompt, "schema": schema.__name__, "pdfs": len(pdfs)}
+        )
         return _fill(schema)
 
 

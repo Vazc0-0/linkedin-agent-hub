@@ -14,6 +14,8 @@ CRITERIA = [
     "Recruiter search fit: keywords for big tech and banking roles (e.g. Python, cloud, APIs)",
 ]
 
+MAX_PDF_BYTES = 10 * 1024 * 1024
+
 
 class CriterionScore(BaseModel):
     criterion: str
@@ -28,6 +30,11 @@ class Recommendation(BaseModel):
     why: str = Field(description="How it helps with recruiters")
 
 
+class SectionText(BaseModel):
+    section: ProfileSection
+    text: str = Field(description="The section's current text, copied verbatim")
+
+
 class ProfileAudit(BaseModel):
     overall_score: int = Field(description="0 to 100")
     summary: str = Field(description="Two or three sentences on the profile as a whole")
@@ -36,6 +43,23 @@ class ProfileAudit(BaseModel):
     sections_to_rewrite: list[ProfileSection] = Field(
         description="Sections weak enough that a full rewrite is worth drafting"
     )
+    current_sections: list[SectionText] = Field(
+        description="Current text of headline, about, experience and skills as found in the input"
+    )
+
+
+class InvalidPDF(ValueError):
+    pass
+
+
+def validate_pdf(data: bytes) -> bytes:
+    if not data:
+        raise InvalidPDF("O arquivo está vazio.")
+    if len(data) > MAX_PDF_BYTES:
+        raise InvalidPDF("O PDF passa de 10 MB.")
+    if not data.startswith(b"%PDF-"):
+        raise InvalidPDF("O arquivo não é um PDF.")
+    return data
 
 
 class ProfileAuditor(Agent):
@@ -47,16 +71,32 @@ class ProfileAuditor(Agent):
     )
 
     def run(self, profile: dict[ProfileSection, str]) -> tuple[Action, ProfileAudit]:
+        """Audit a profile pasted section by section."""
         sections = "\n".join(
             f"<{s.value}>\n{text.strip() or '(empty)'}\n</{s.value}>" for s, text in profile.items()
         )
+        return self._audit(sections, source=sections, pdfs=())
+
+    def run_pdf(self, pdf: bytes, filename: str = "perfil.pdf") -> tuple[Action, ProfileAudit]:
+        """Audit the PDF that LinkedIn exports via "More > Save to PDF"."""
+        intro = (
+            "The attached PDF is the owner's LinkedIn profile exported with 'Save to PDF'. "
+            "It may also list contact info, languages, certifications and education: use them "
+            "for the proof-of-work criterion."
+        )
+        return self._audit(intro, source=f"PDF enviado: {filename}", pdfs=(validate_pdf(pdf),))
+
+    def _audit(self, profile_block: str, source: str, pdfs) -> tuple[Action, ProfileAudit]:
         criteria = "\n".join(f"- {c}" for c in CRITERIA)
         prompt = (
             "Audit this LinkedIn profile. Score each criterion below, give an overall score, "
             "and list the concrete changes to make, most impactful first. Mark a section for "
-            f"rewrite only when it scores 6 or less.\n\nCriteria:\n{criteria}\n\n{sections}"
+            "rewrite only when it scores 6 or less. Also copy the current text of each section "
+            f"you find.\n\nCriteria:\n{criteria}\n\n{profile_block}"
         )
-        audit = self.llm.generate(system=self.system_prompt(), prompt=prompt, schema=ProfileAudit)
+        audit = self.llm.generate(
+            system=self.system_prompt(), prompt=prompt, schema=ProfileAudit, pdfs=pdfs
+        )
         recs = sorted(audit.recommendations, key=lambda r: r.priority)
         content = f"{audit.summary}\n\nMudanças recomendadas:\n" + "\n".join(
             f"{i}. [P{r.priority} · {r.section}] {r.change}\n   Por quê: {r.why}"
@@ -72,6 +112,6 @@ class ProfileAuditor(Agent):
             content=content,
             rationale=rationale,
             target="perfil completo",
-            context=sections,
+            context=source,
         )
         return action, audit

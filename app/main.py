@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -14,6 +14,7 @@ from sqlmodel import Session, func, select
 
 from app import db
 from app.agents import Engagement, PostWriter, ProfileOptimizer, ProfileSection
+from app.agents.profile_auditor import MAX_PDF_BYTES, InvalidPDF
 from app.config import get_settings
 from app.linkedin.client import LinkedInClient, LinkedInError, new_state
 from app.llm import LLM, LLMError, get_llm
@@ -109,6 +110,8 @@ def _run(session: Session, make_actions) -> RedirectResponse:
         result = make_actions()
     except LLMError as exc:
         return _back(flash=f"Erro do agente: {exc}")
+    except InvalidPDF as exc:
+        return _back(flash=f"PDF inválido: {exc}")
     actions = result if isinstance(result, list) else [result]
     for action in actions:
         approval.enqueue(session, action)
@@ -154,6 +157,15 @@ def run_profile_audit(
         ProfileSection.SKILLS: skills,
     }
     return _run(session, lambda: workflows.audit_profile(llm, profile))
+
+
+@app.post("/agents/audit-pdf")
+async def run_profile_audit_pdf(
+    session: SessionDep, llm: LLMDep, pdf: Annotated[UploadFile, File()]
+):
+    data = await pdf.read(MAX_PDF_BYTES + 1)
+    filename = pdf.filename or "perfil.pdf"
+    return _run(session, lambda: workflows.audit_profile_pdf(llm, data, filename))
 
 
 @app.post("/agents/comment")

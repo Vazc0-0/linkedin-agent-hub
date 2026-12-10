@@ -2,17 +2,32 @@
 {% block title %}Novo rascunho · LinkedIn Agent Hub{% endblock %}
 {% block content %}
 <p class="lead">Cada agente gera um rascunho que vai para a fila. Nada é publicado sem a sua aprovação.</p>
-<form class="card wide" method="post" action="/agents/audit">
+<section class="card wide">
   <h2>Profile Auditor</h2>
-  <p class="muted">Cole seu perfil atual. O auditor dá uma nota de 0 a 100, lista as mudanças por prioridade e já pede ao Profile Optimizer reescritas das seções fracas.</p>
-  <div class="grid2">
-    <label>Título (headline) <textarea name="headline" rows="2"></textarea></label>
-    <label>Competências <textarea name="skills" rows="2"></textarea></label>
-    <label>Sobre <textarea name="about" rows="6"></textarea></label>
-    <label>Experiência <textarea name="experience" rows="6"></textarea></label>
-  </div>
-  <button class="btn ok">Auditar perfil</button>
-</form>
+  <p class="muted">Dá uma nota de 0 a 100 ao seu perfil, lista as mudanças por prioridade e já pede ao Profile Optimizer reescritas das seções fracas.</p>
+
+  <form class="upload" method="post" action="/agents/audit-pdf" enctype="multipart/form-data">
+    <h3>Opção 1: enviar o PDF do perfil</h3>
+    <p class="muted">No LinkedIn, abra seu perfil e clique em <b>Mais &rsaquo; Salvar como PDF</b>. Envie o arquivo aqui (até 10 MB).</p>
+    <div class="row">
+      <input type="file" name="pdf" accept="application/pdf,.pdf" required>
+      <button class="btn ok">Auditar PDF</button>
+    </div>
+  </form>
+
+  <details class="paste">
+    <summary>Opção 2: colar as seções manualmente</summary>
+    <form method="post" action="/agents/audit">
+      <div class="grid2">
+        <label>Título (headline) <textarea name="headline" rows="2"></textarea></label>
+        <label>Competências <textarea name="skills" rows="2"></textarea></label>
+        <label>Sobre <textarea name="about" rows="6"></textarea></label>
+        <label>Experiência <textarea name="experience" rows="6"></textarea></label>
+      </div>
+      <button class="btn ok">Auditar perfil</button>
+    </form>
+  </details>
+</section>
 
 <div class="grid">
   <form class="card" method="post" action="/agents/post">
