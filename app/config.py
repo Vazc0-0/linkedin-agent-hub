@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     claude_model: str = "claude-opus-5-5"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
+    # Tried in order when the main model is overloaded or out of free quota.
+    gemini_fallback_models: str = "gemini-3.6-flash,gemini-3.5-flash-lite"
 
     linkedin_client_id: str = ""
     linkedin_client_secret: str = ""

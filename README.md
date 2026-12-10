@@ -112,7 +112,8 @@ stateDiagram-v2
   never silently truncated.
 - **Pluggable LLM providers.** Agents depend on a small `LLM` protocol with three
   implementations: Claude, Gemini (free tier, for zero-cost runs) and a deterministic fake.
-  Both real providers receive the PDF natively and return schema-validated JSON.
+  Both real providers receive the PDF natively and return schema-validated JSON. The Gemini
+  client retries overloaded models with backoff and falls back to other free-tier models.
 - **Dependency inversion for testability.** Because agents only see the `LLM` protocol, `FakeLLM`
   makes the whole suite deterministic and offline, the Claude request shape is verified against a
   mocked transport, and the LinkedIn client is tested with `httpx.MockTransport`.
@@ -180,6 +181,7 @@ Access tokens last about 60 days. The hub shows when you need to reconnect.
 | `LLM_PROVIDER` | `claude` | `claude`, `gemini` (free tier) or `fake` (offline, deterministic) |
 | `GEMINI_API_KEY` | | Free key from Google AI Studio |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model used by every agent |
+| `GEMINI_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite` | Tried in order when the main model is overloaded or out of quota |
 | `CLAUDE_MODEL` | `claude-opus-5-5` | Model used by every agent |
 | `ANTHROPIC_API_KEY` | | Optional if you used `ant auth login` |
 | `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | | LinkedIn app credentials |

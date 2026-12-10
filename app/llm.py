@@ -7,6 +7,8 @@ for ``FakeLLM`` in tests or in an offline demo.
 from __future__ import annotations
 
 import base64
+import logging
+import time
 import types
 import typing
 from collections.abc import Sequence
@@ -18,7 +20,8 @@ from pydantic import BaseModel
 
 from app.config import get_settings
 
-T = TypeVar("T", bound=BaseModel)  # noqa: UP040
+T = TypeVar("T", bound=BaseModel)
+logger = logging.getLogger("hub.llm")  # noqa: UP040
 
 
 class LLMError(RuntimeError):
@@ -110,12 +113,34 @@ class ClaudeLLM:
 
 
 class GeminiLLM:
-    """Structured generation with Google Gemini, which has a free tier (AI Studio key)."""
+    """Structured generation with Google Gemini, which has a free tier (AI Studio key).
 
-    def __init__(self, model: str, api_key: str = "", client=None) -> None:
-        self.model = model
+    Free-tier models get overloaded (503) and rate limited (429). Each model is retried
+    with backoff, then the next model in ``fallback_models`` is tried; quotas are per model.
+    """
+
+    RETRYABLE = {429, 500, 503, 504}
+
+    def __init__(
+        self,
+        model: str,
+        api_key: str = "",
+        client=None,
+        fallback_models: Sequence[str] = (),
+        attempts_per_model: int = 2,
+        backoff_seconds: float = 3.0,
+        sleep=time.sleep,
+    ) -> None:
+        self.models = [model, *(m for m in fallback_models if m and m != model)]
         self._api_key = api_key
         self.client = client
+        self.attempts_per_model = attempts_per_model
+        self.backoff_seconds = backoff_seconds
+        self._sleep = sleep
+
+    @property
+    def model(self) -> str:
+        return self.models[0]
 
     def _client(self):
         if self.client is None:
@@ -141,20 +166,28 @@ class GeminiLLM:
             response_mime_type="application/json",
             response_schema=schema,
         )
-        try:
-            response = self._client().models.generate_content(
-                model=self.model, contents=contents, config=config
-            )
-        except errors.APIError as exc:
-            if exc.code == 429:
-                raise LLMError(
-                    "Limite gratuito do Gemini atingido. Espere um minuto (ou até amanhã, se "
-                    "foi o limite diário) e tente de novo."
-                ) from exc
-            if exc.code in (400, 401, 403) and "key" in str(exc).lower():
-                raise LLMError("Chave do Gemini inválida. Confira GEMINI_API_KEY no .env.") from exc
-            raise LLMError(f"Erro {exc.code} da API do Gemini: {exc.message}") from exc
+        last: errors.APIError | None = None
+        for model in self.models:
+            for attempt in range(self.attempts_per_model):
+                try:
+                    response = self._client().models.generate_content(
+                        model=model, contents=contents, config=config
+                    )
+                    return self._parse(response, schema)
+                except errors.APIError as exc:
+                    if exc.code not in self.RETRYABLE:
+                        raise self._translate(exc) from exc
+                    last = exc
+                    logger.warning("Gemini %s on %s (attempt %d)", exc.code, model, attempt + 1)
+                    if exc.code == 429:
+                        break  # quota is per model: move on instead of waiting
+                    if attempt + 1 < self.attempts_per_model:
+                        self._sleep(self.backoff_seconds * (attempt + 1))
+        assert last is not None
+        raise self._translate(last) from last
 
+    @staticmethod
+    def _parse(response, schema: type[T]) -> T:
         candidate = (response.candidates or [None])[0]
         reason = getattr(candidate, "finish_reason", None)
         reason = getattr(reason, "name", reason)
@@ -166,6 +199,24 @@ class GeminiLLM:
             return schema.model_validate_json(response.text)
         except ValueError as exc:
             raise LLMError("O Gemini devolveu um formato inesperado. Tente de novo.") from exc
+
+    def _translate(self, exc) -> LLMError:
+        tried = ", ".join(self.models)
+        if exc.code == 429:
+            return LLMError(
+                f"Limite gratuito do Gemini atingido em todos os modelos ({tried}). Espere um "
+                "minuto, ou até amanhã se foi o limite diário, e tente de novo."
+            )
+        if exc.code in (500, 503, 504):
+            return LLMError(
+                f"Os modelos do Gemini estão sobrecarregados agora ({tried}). Isso costuma "
+                "passar em poucos minutos: tente de novo daqui a pouco."
+            )
+        if exc.code in (400, 401, 403) and "key" in str(exc).lower():
+            return LLMError("Chave do Gemini inválida. Confira GEMINI_API_KEY no .env.")
+        if exc.code == 404:
+            return LLMError(f"Modelo do Gemini não encontrado. Confira GEMINI_MODEL ({tried}).")
+        return LLMError(f"Erro {exc.code} da API do Gemini: {exc.message}")
 
 
 class FakeLLM:
@@ -214,5 +265,9 @@ def get_llm() -> LLM:
     if settings.llm_provider == "fake":
         return FakeLLM()
     if settings.llm_provider == "gemini":
-        return GeminiLLM(model=settings.gemini_model, api_key=settings.gemini_api_key)
+        return GeminiLLM(
+            model=settings.gemini_model,
+            api_key=settings.gemini_api_key,
+            fallback_models=[m.strip() for m in settings.gemini_fallback_models.split(",")],
+        )
     return ClaudeLLM(model=settings.claude_model, api_key=settings.anthropic_api_key)

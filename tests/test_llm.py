@@ -137,3 +137,61 @@ def test_gemini_without_key_is_friendly():
 
     with pytest.raises(LLMError, match="GEMINI_API_KEY"):
         GeminiLLM("m").generate(system="s", prompt="p", schema=Out)
+
+
+class _SequenceModels(_FakeGeminiModels):
+    """Raises the queued errors in order, then succeeds."""
+
+    def __init__(self, errors_):
+        super().__init__()
+        self.errors_ = list(errors_)
+
+    def generate_content(self, *, model, contents, config):
+        self.exc = self.errors_.pop(0) if self.errors_ else None
+        return super().generate_content(model=model, contents=contents, config=config)
+
+
+def _gemini(models, **kw):
+    from app.llm import GeminiLLM
+
+    return GeminiLLM(
+        "main",
+        client=_FakeGeminiClient(models),
+        fallback_models=["backup"],
+        sleep=lambda s: None,
+        **kw,
+    )
+
+
+def _err(code):
+    from google.genai import errors
+
+    return (
+        errors.ServerError(code, {"error": {"code": code, "message": "busy"}})
+        if code >= 500
+        else errors.ClientError(code, {"error": {"code": code, "message": "quota"}})
+    )
+
+
+def test_gemini_retries_503_on_same_model_then_succeeds():
+    models = _SequenceModels([_err(503)])
+    assert _gemini(models).generate(system="s", prompt="p", schema=Out).answer == "ok"
+    assert [c["model"] for c in models.calls] == ["main", "main"]
+
+
+def test_gemini_falls_back_to_next_model_when_overloaded():
+    models = _SequenceModels([_err(503), _err(503)])
+    _gemini(models).generate(system="s", prompt="p", schema=Out)
+    assert [c["model"] for c in models.calls] == ["main", "main", "backup"]
+
+
+def test_gemini_429_skips_straight_to_next_model():
+    models = _SequenceModels([_err(429)])
+    _gemini(models).generate(system="s", prompt="p", schema=Out)
+    assert [c["model"] for c in models.calls] == ["main", "backup"]
+
+
+def test_gemini_all_models_overloaded_gives_friendly_error():
+    models = _SequenceModels([_err(503)] * 4)
+    with pytest.raises(LLMError, match="sobrecarregados"):
+        _gemini(models).generate(system="s", prompt="p", schema=Out)
