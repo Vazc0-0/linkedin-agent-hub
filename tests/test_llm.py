@@ -81,3 +81,59 @@ def test_auth_error_is_translated():
     )
     with pytest.raises(LLMError, match="inválida"):
         ClaudeLLM("claude-opus-5-5", client=client).generate(system="s", prompt="p", schema=Out)
+
+
+class _FakeGeminiModels:
+    def __init__(self, text: str = '{"answer": "ok"}', exc: Exception | None = None):
+        self.text, self.exc, self.calls = text, exc, []
+
+    def generate_content(self, *, model, contents, config):
+        self.calls.append({"model": model, "contents": contents, "config": config})
+        if self.exc:
+            raise self.exc
+
+        class Candidate:
+            finish_reason = "STOP"
+
+        class Response:
+            candidates = [Candidate()]
+
+        Response.text = self.text
+        return Response()
+
+
+class _FakeGeminiClient:
+    def __init__(self, models):
+        self.models = models
+
+
+def test_gemini_sends_pdf_and_parses_schema():
+    from app.llm import GeminiLLM
+
+    models = _FakeGeminiModels()
+    llm = GeminiLLM("gemini-3.8-flash", client=_FakeGeminiClient(models))
+    out = llm.generate(system="sys", prompt="audit", schema=Out, pdfs=[b"%PDF-1.4 x"])
+    assert out.answer == "ok"
+    call = models.calls[0]
+    assert call["contents"][0].inline_data.mime_type == "application/pdf"
+    assert call["contents"][-1] == "audit"
+    assert call["config"].response_mime_type == "application/json"
+    assert call["config"].system_instruction == "sys"
+
+
+def test_gemini_rate_limit_is_friendly():
+    from google.genai import errors
+
+    from app.llm import GeminiLLM
+
+    exc = errors.ClientError(429, {"error": {"code": 429, "message": "quota"}})
+    llm = GeminiLLM("m", client=_FakeGeminiClient(_FakeGeminiModels(exc=exc)))
+    with pytest.raises(LLMError, match="Limite gratuito"):
+        llm.generate(system="s", prompt="p", schema=Out)
+
+
+def test_gemini_without_key_is_friendly():
+    from app.llm import GeminiLLM
+
+    with pytest.raises(LLMError, match="GEMINI_API_KEY"):
+        GeminiLLM("m").generate(system="s", prompt="p", schema=Out)

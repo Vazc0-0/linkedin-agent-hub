@@ -9,10 +9,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    llm_provider: Literal["claude", "fake"] = "claude"
+    llm_provider: Literal["claude", "gemini", "fake"] = "claude"
     # Read from .env too. Empty means the SDK falls back to `ant auth login` credentials.
     anthropic_api_key: str = ""
     claude_model: str = "claude-opus-5-5"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
 
     linkedin_client_id: str = ""
     linkedin_client_secret: str = ""

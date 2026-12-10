@@ -7,7 +7,7 @@
 [![CI](https://github.com/Vazc0-0/linkedin-agent-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/Vazc0-0/linkedin-agent-hub/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![Claude](https://img.shields.io/badge/LLM-Claude%20Opus%205.5-D97757)
+![LLM](https://img.shields.io/badge/LLM-Claude%20%7C%20Gemini-D97757)
 ![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230)
 
 <img src="docs/screenshots/profile-audit.png" alt="Approval hub showing a profile audit with a score of 58/100" width="820">
@@ -110,7 +110,10 @@ stateDiagram-v2
 - **LinkedIn "little text".** The `commentary` field of the Posts API uses a markup with reserved
   characters. `to_little_text` escapes them and converts `#tags` into real hashtags, so posts are
   never silently truncated.
-- **Dependency inversion for testability.** Agents depend on a small `LLM` protocol. `FakeLLM`
+- **Pluggable LLM providers.** Agents depend on a small `LLM` protocol with three
+  implementations: Claude, Gemini (free tier, for zero-cost runs) and a deterministic fake.
+  Both real providers receive the PDF natively and return schema-validated JSON.
+- **Dependency inversion for testability.** Because agents only see the `LLM` protocol, `FakeLLM`
   makes the whole suite deterministic and offline, the Claude request shape is verified against a
   mocked transport, and the LinkedIn client is tested with `httpx.MockTransport`.
 - **Server-side fallbacks.** Claude requests opt into server-side refusal fallbacks, so a
@@ -123,7 +126,7 @@ stateDiagram-v2
 | Language | Python 3.12 |
 | Web | FastAPI, Jinja2, vanilla JS |
 | Persistence | SQLModel on SQLite |
-| LLM | Anthropic SDK, Claude Opus 5.5 |
+| LLM | Pluggable: Claude Opus 5.5 (Anthropic SDK) or Gemini (google-genai, free tier) |
 | Integrations | LinkedIn OAuth 2.0 + Posts API (httpx) |
 | Quality | pytest, ruff, GitHub Actions |
 
@@ -132,7 +135,8 @@ stateDiagram-v2
 ### Prerequisites
 
 - Python 3.12+
-- An Anthropic account (`ant auth login`) or an `ANTHROPIC_API_KEY`
+- An LLM key: a free [Gemini API key](https://aistudio.google.com/apikey), or an Anthropic
+  account (`ant auth login` or `ANTHROPIC_API_KEY`)
 - Optional: a LinkedIn developer app, for automatic posting
 
 ### Install and run
@@ -144,7 +148,7 @@ python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 cp .env.example .env               # Windows: copy .env.example .env
-ant auth login                     # or set ANTHROPIC_API_KEY in .env
+# in .env: LLM_PROVIDER=gemini + GEMINI_API_KEY (free), or LLM_PROVIDER=claude + ANTHROPIC_API_KEY
 uvicorn app.main:app --reload
 ```
 
@@ -173,7 +177,9 @@ Access tokens last about 60 days. The hub shows when you need to reconnect.
 
 | Variable | Default | Description |
 |---|---|---|
-| `LLM_PROVIDER` | `claude` | `claude` or `fake` (offline, deterministic) |
+| `LLM_PROVIDER` | `claude` | `claude`, `gemini` (free tier) or `fake` (offline, deterministic) |
+| `GEMINI_API_KEY` | | Free key from Google AI Studio |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model used by every agent |
 | `CLAUDE_MODEL` | `claude-opus-5-5` | Model used by every agent |
 | `ANTHROPIC_API_KEY` | | Optional if you used `ant auth login` |
 | `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | | LinkedIn app credentials |

@@ -109,6 +109,65 @@ class ClaudeLLM:
         )
 
 
+class GeminiLLM:
+    """Structured generation with Google Gemini, which has a free tier (AI Studio key)."""
+
+    def __init__(self, model: str, api_key: str = "", client=None) -> None:
+        self.model = model
+        self._api_key = api_key
+        self.client = client
+
+    def _client(self):
+        if self.client is None:
+            if not self._api_key:
+                raise LLMError(
+                    "Nenhuma chave do Gemini encontrada. Preencha GEMINI_API_KEY no .env "
+                    "e reinicie o servidor."
+                )
+            from google import genai  # imported lazily: only needed for this provider
+
+            self.client = genai.Client(api_key=self._api_key)
+        return self.client
+
+    def generate(
+        self, *, system: str, prompt: str, schema: type[T], pdfs: Sequence[bytes] = ()
+    ) -> T:
+        from google.genai import errors, types
+
+        contents = [types.Part.from_bytes(data=pdf, mime_type="application/pdf") for pdf in pdfs]
+        contents.append(prompt)
+        config = types.GenerateContentConfig(
+            system_instruction=system,
+            response_mime_type="application/json",
+            response_schema=schema,
+        )
+        try:
+            response = self._client().models.generate_content(
+                model=self.model, contents=contents, config=config
+            )
+        except errors.APIError as exc:
+            if exc.code == 429:
+                raise LLMError(
+                    "Limite gratuito do Gemini atingido. Espere um minuto (ou até amanhã, se "
+                    "foi o limite diário) e tente de novo."
+                ) from exc
+            if exc.code in (400, 401, 403) and "key" in str(exc).lower():
+                raise LLMError("Chave do Gemini inválida. Confira GEMINI_API_KEY no .env.") from exc
+            raise LLMError(f"Erro {exc.code} da API do Gemini: {exc.message}") from exc
+
+        candidate = (response.candidates or [None])[0]
+        reason = getattr(candidate, "finish_reason", None)
+        reason = getattr(reason, "name", reason)
+        if reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):
+            raise LLMError("O Gemini bloqueou este conteúdo pelos filtros de segurança.")
+        if reason == "MAX_TOKENS" or not response.text:
+            raise LLMError("A resposta do Gemini veio incompleta. Tente de novo.")
+        try:
+            return schema.model_validate_json(response.text)
+        except ValueError as exc:
+            raise LLMError("O Gemini devolveu um formato inesperado. Tente de novo.") from exc
+
+
 class FakeLLM:
     """Deterministic stand-in: fills any schema with placeholder values."""
 
@@ -154,4 +213,6 @@ def get_llm() -> LLM:
     settings = get_settings()
     if settings.llm_provider == "fake":
         return FakeLLM()
+    if settings.llm_provider == "gemini":
+        return GeminiLLM(model=settings.gemini_model, api_key=settings.gemini_api_key)
     return ClaudeLLM(model=settings.claude_model, api_key=settings.anthropic_api_key)
