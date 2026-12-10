@@ -9,6 +9,7 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![LLM](https://img.shields.io/badge/LLM-Gemini%20(free)%20%7C%20Claude-D97757)
 ![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 <img src="docs/screenshots/profile-editor.png" alt="Profile editor with a section per LinkedIn field, live scores and tips" width="860">
 
@@ -368,3 +369,7 @@ This project only uses LinkedIn's official, documented APIs and keeps a human in
 every action. It does not scrape LinkedIn, automate the website, read other members' profiles or
 send messages on its own. Reference profiles are provided by the owner and only their patterns
 are kept.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
