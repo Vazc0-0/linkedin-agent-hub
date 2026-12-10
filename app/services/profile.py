@@ -204,6 +204,14 @@ for _s in SECTIONS:
 SPEC = {s["key"]: s for s in SECTIONS}
 
 
+def text_limit(section: str, field: str = "") -> int:
+    """LinkedIn's character limit for a section's text, or one entry field (0 = none)."""
+    spec = SPEC[section]
+    if field:
+        return next((f["limit"] for f in spec.get("fields", []) if f["name"] == field), 0)
+    return spec.get("limit", 0)
+
+
 def empty(section: str) -> Any:
     kind = SPEC[section]["kind"]
     return "" if kind == "text" else [] if kind in ("list", "skills") else {}

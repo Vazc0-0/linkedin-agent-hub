@@ -55,7 +55,10 @@
     }
     const res = await fetch(url, opts);
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(json.error || json.detail || `Erro ${res.status}`);
+    if (!res.ok) {
+      const detail = Array.isArray(json.detail) ? "Dados inválidos (texto longo demais?)." : json.detail;
+      throw new Error(json.error || detail || `Erro ${res.status}`);
+    }
     return json;
   }
 
@@ -396,9 +399,13 @@
     });
     const label = h("label", { class: f.multiline ? "full" : "" }, f.label, field);
     if (f.ai && entryIndex !== undefined) {
-      label.append(h("button", {
-        type: "button", class: "btn ghost small ai", onclick: () => suggest(key, entryIndex, f.name),
-      }, "Sugerir com IA"));
+      label.append(h("span", { class: "ai-row" },
+        h("button", {
+          type: "button", class: "btn ghost small", onclick: () => suggest(key, entryIndex, f.name),
+        }, "Sugerir com IA"),
+        h("button", {
+          type: "button", class: "btn ghost small", onclick: () => openWorkbench(key, entryIndex, f.name),
+        }, "Avaliar / ajustar com IA")));
     }
     return label;
   }
@@ -516,6 +523,7 @@
           h("span", { class: "save-status", "data-status": key }),
           h("span", { class: "sec-tools" },
             AI.has(key) && h("button", { type: "button", class: "btn ghost small", onclick: () => suggest(key) }, "Sugerir com IA"),
+            AI.has(key) && h("button", { type: "button", class: "btn ghost small", onclick: () => openWorkbench(key) }, "Avaliar / ajustar com IA"),
             h("button", {
               type: "button", class: "btn ghost small", onclick: async (e) => {
                 await navigator.clipboard.writeText(sectionText(key));
@@ -646,6 +654,228 @@
         h("button", { type: "button", class: "btn ghost", onclick: queue }, "Enviar para a fila"),
         canUse && h("button", { type: "button", class: "btn ok", onclick: use }, "Usar no rascunho"))));
     requestAnimationFrame(() => fit(proposed));
+    slot.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  // ---------- evaluate / adjust any pasted text ----------
+
+  function limitFor(key, fieldName) {
+    const spec = SPEC[key];
+    if (fieldName) return (spec.fields.find((f) => f.name === fieldName) || {}).limit || 0;
+    return spec.limit || 0;
+  }
+
+  // Put a value into the draft. Returns false (and says why) when it cannot.
+  function applyValue(key, entryIndex, fieldName, value) {
+    const spec = SPEC[key];
+    const limit = limitFor(key, fieldName);
+    if (limit && value.length > limit) {
+      toast(`Ainda tem ${value.length - limit} caracteres acima do limite de ${limit}. Use “Encurtar para o limite” primeiro.`, true);
+      return false;
+    }
+    if (entryIndex !== undefined) data[key][entryIndex][fieldName] = value;
+    else if (spec.kind === "skills") {
+      const pinned = new Set(data[key].filter((s) => s.pinned).map((s) => plain(s.name)));
+      const names = value.split(/[,\n•·|]/).map((n) => n.replace(/\(fixada\)/i, "").trim()).filter(Boolean);
+      data[key] = [...new Set(names)].slice(0, 100).map((n) => ({ name: n.slice(0, 80), pinned: pinned.has(plain(n)) }));
+    } else if (spec.kind === "text") data[key] = key === "custom_url" ? value.trim().toLowerCase() : value;
+    else {
+      toast("Esta seção tem vários itens: copie o texto e cole no item certo.", true);
+      return false;
+    }
+    renderBody(key);
+    changed(key);
+    toast("Texto aplicado ao rascunho.");
+    return true;
+  }
+
+  // Word-level diff (LCS) between two texts, for highlighting a rewrite.
+  function diffWords(a, b) {
+    const x = a.split(/(\s+)/);
+    const y = b.split(/(\s+)/);
+    if (x.length * y.length > 4e6) return [{ op: "same", text: b }];
+    const n = x.length;
+    const m = y.length;
+    const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        dp[i][j] = x[i] === y[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const out = [];
+    let i = 0;
+    let j = 0;
+    const push = (op, text) => {
+      const last = out[out.length - 1];
+      if (last && last.op === op) last.text += text;
+      else out.push({ op, text });
+    };
+    while (i < n && j < m) {
+      if (x[i] === y[j]) { push("same", y[j]); i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) push("del", x[i++]);
+      else push("add", y[j++]);
+    }
+    while (i < n) push("del", x[i++]);
+    while (j < m) push("add", y[j++]);
+    return out;
+  }
+
+  function diffView(parts, side) {
+    return h("pre", { class: "diff" }, parts
+      .filter((p) => p.op === "same" || (side === "old" ? p.op === "del" : p.op === "add"))
+      .map((p) => (p.op === "same" ? p.text : h(side === "old" ? "del" : "ins", {}, p.text))));
+  }
+
+  function lengthBadge(len, limit) {
+    if (!limit) return h("small", { class: "counter" }, `${len} caracteres`);
+    const over = len - limit;
+    return h("small", { class: "counter" + (over > 0 ? " over" : "") },
+      over > 0 ? `${len} / ${limit} · ${over} caracteres acima do limite` : `${len} / ${limit}`);
+  }
+
+  const QUICK = [
+    ["shorten", "Encurtar para o limite"],
+    ["technical", "Mais técnico"],
+    ["big_tech", "Foco em big tech"],
+    ["banks", "Foco em bancos"],
+    ["english", "Versão em inglês"],
+    ["grammar", "Corrigir gramática"],
+  ];
+
+  function openWorkbench(key, entryIndex, fieldName) {
+    const isEntry = entryIndex !== undefined;
+    const slot = document.querySelector(`[data-slot="${isEntry ? `${key}-${entryIndex}` : key}"]`);
+    const entry = isEntry ? data[key][entryIndex] : null;
+    const limit = limitFor(key, fieldName);
+    const canUse = isEntry || ["text", "skills"].includes(SPEC[key].kind);
+    const payload = (extra) => ({
+      text: input.value, entry: isEntry, field: fieldName || "", confidential: !!(entry && entry.confidential), ...extra,
+    });
+
+    // No maxlength: the owner may paste more than LinkedIn allows and ask the AI to fit it.
+    const input = h("textarea", { rows: 8, class: "wb-input", placeholder: "Cole aqui qualquer texto, mesmo maior que o limite do LinkedIn…" });
+    input.value = isEntry ? entry[fieldName] || "" : sectionText(key);
+    const count = h("div", {});
+    const updateCount = () => count.replaceChildren(lengthBadge(input.value.length, limit));
+    input.addEventListener("input", () => { updateCount(); fit(input); });
+    updateCount();
+    const result = h("div", { class: "wb-result" });
+    const custom = h("input", { maxlength: 500, placeholder: "Ex.: destaque mais o projeto de IA generativa e tire a parte de suporte" });
+
+    const review = async () => {
+      if (!input.value.trim()) return toast("Cole ou escreva um texto para avaliar.", true);
+      try {
+        const r = await busy("Avaliando o texto…", () => api("POST", `/api/profile/${key}/review`, payload()));
+        result.replaceChildren(renderReview(r));
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+
+    const rewrite = async (mode) => {
+      if (!input.value.trim()) return toast("Cole ou escreva um texto para ajustar.", true);
+      if (mode === "custom" && !custom.value.trim()) return toast("Escreva a instrução personalizada.", true);
+      const original = input.value;
+      const label = mode === "custom" ? "Aplicando a sua instrução…" : `${QUICK.find((q) => q[0] === mode)[1]}…`;
+      try {
+        const r = await busy(label, () => api("POST", `/api/profile/${key}/rewrite`, payload({ mode, instruction: custom.value })));
+        result.replaceChildren(renderRewrite(original, r));
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+
+    const renderReview = (r) => h("div", { class: "review" },
+      h("div", { class: "review-head" },
+        h("span", { class: "score " + (r.score >= 8 ? "good" : r.score >= 5 ? "mid" : "low") }, r.score),
+        h("div", {}, h("b", {}, "Nota da IA: " + r.score + "/10"), h("p", {}, r.verdict))),
+      h("p", { class: "muted" }, lengthBadge(r.length, r.limit), " ", r.length_note),
+      r.strengths.length && h("div", {}, h("h3", {}, "O que funciona"),
+        h("ul", { class: "plain good-list" }, r.strengths.map((s) => h("li", {}, s)))),
+      r.fixes.length && h("div", {}, h("h3", {}, "O que ajustar, por prioridade"),
+        h("ol", { class: "fixes" }, [...r.fixes].sort((a, b) => a.priority - b.priority).map((f) =>
+          h("li", {}, h("span", { class: "prio p" + f.priority }, "P" + f.priority), h("b", {}, f.issue), h("br"), f.how)))),
+      r.missing_keywords.length && h("div", {}, h("h3", {}, "Palavras-chave que faltam"),
+        h("div", { class: "chips" }, r.missing_keywords.map((k) => h("span", { class: "chip" }, k)))),
+      r.generic_phrases.length && h("div", {}, h("h3", {}, "Frases genéricas"),
+        h("div", { class: "chips" }, r.generic_phrases.map((k) => h("span", { class: "chip weak" }, k)))));
+
+    const renderRewrite = (original, r) => {
+      const parts = diffWords(original, r.text);
+      const edited = h("textarea", { rows: 6 });
+      edited.value = r.text;
+      const editedCount = h("div", {}, lengthBadge(r.text.length, r.limit));
+      edited.addEventListener("input", () => editedCount.replaceChildren(lengthBadge(edited.value.length, r.limit)));
+      requestAnimationFrame(() => fit(edited));
+      return h("div", { class: "suggestion" },
+        h("div", { class: "compare" },
+          h("div", {}, h("h3", {}, "Antes"), diffView(parts, "old"), lengthBadge(original.length, r.limit)),
+          h("div", {}, h("h3", {}, "Depois"), diffView(parts, "new"), lengthBadge(r.text.length, r.limit))),
+        r.changes.length && h("details", { open: true }, h("summary", {}, "O que mudou"),
+          h("ul", { class: "plain" }, r.changes.map((c) => h("li", {}, c)))),
+        h("details", {}, h("summary", {}, "Editar antes de usar"), edited, editedCount),
+        h("div", { class: "actions" },
+          h("button", {
+            type: "button", class: "btn ghost", onclick: async () => {
+              await navigator.clipboard.writeText(edited.value);
+              toast("Texto copiado.");
+            },
+          }, "Copiar"),
+          h("button", {
+            type: "button", class: "btn ghost", onclick: () => {
+              input.value = edited.value;
+              updateCount();
+              fit(input);
+              review();
+            },
+          }, "Avaliar de novo"),
+          h("button", {
+            type: "button", class: "btn ghost", onclick: async () => {
+              try {
+                const q = await api("POST", `/api/profile/${key}/queue`, { content: edited.value, current_text: original, changes: r.changes });
+                toast(`Enviado para a fila de aprovação (#${q.id}).`);
+              } catch (err) {
+                toast(err.message, true);
+              }
+            },
+          }, "Enviar para a fila"),
+          canUse && h("button", {
+            type: "button", class: "btn ok", onclick: () => {
+              if (applyValue(key, entryIndex, fieldName, edited.value) && !isEntry) slot.replaceChildren();
+            },
+          }, "Usar no rascunho")));
+    };
+
+    slot.replaceChildren(h("div", { class: "workbench" },
+      h("div", { class: "entry-head" }, h("h3", {}, "Avaliar / ajustar com IA"),
+        h("button", { type: "button", class: "icon", title: "Fechar", onclick: () => slot.replaceChildren() }, "✕")),
+      h("p", { class: "muted" }, "Cole qualquer texto, até maior que o limite. A IA avalia ou ajusta usando só fatos reais do seu perfil."),
+      input, count,
+      h("div", { class: "actions left" },
+        h("button", {
+          type: "button", class: "btn ghost small", onclick: async () => {
+            input.value = "";
+            try { input.value = await navigator.clipboard.readText(); } catch { /* the owner pastes by hand */ }
+            updateCount();
+            fit(input);
+            input.focus();
+          },
+        }, "Colar texto novo"),
+        h("button", {
+          type: "button", class: "btn ghost small", onclick: () => {
+            input.value = isEntry ? entry[fieldName] || "" : sectionText(key);
+            updateCount();
+            fit(input);
+          },
+        }, "Voltar ao texto atual"),
+        canUse && h("button", {
+          type: "button", class: "btn ghost small", onclick: () => applyValue(key, entryIndex, fieldName, input.value),
+        }, "Usar este texto no rascunho"),
+        h("button", { type: "button", class: "btn ok", onclick: review }, "Avaliar com IA")),
+      h("div", { class: "quick" }, h("span", { class: "muted" }, "Ajustes rápidos:"),
+        QUICK.map(([mode, label]) => h("button", { type: "button", class: "btn ghost small", onclick: () => rewrite(mode) }, label))),
+      h("div", { class: "custom-row" }, custom,
+        h("button", { type: "button", class: "btn ghost small", onclick: () => rewrite("custom") }, "Aplicar instrução")),
+      result));
+    requestAnimationFrame(() => fit(input));
     slot.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 

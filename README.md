@@ -37,6 +37,7 @@ It runs **at zero cost** on the Gemini API free tier, and switches to Claude wit
 |---|---|
 | **Profile editor** | One card per LinkedIn section (headline, about, experience, education, skills, projects, certifications, featured, languages, custom URL, open to work, photo and banner), with LinkedIn's character limits, autosave and a deep link to edit each section on linkedin.com. |
 | **Live quality hints** | While you type, the browser scores every section and the whole profile: length against the limit, target keywords, weak phrases, bullets that start with action verbs, numbers (unless an entry is marked confidential). |
+| **Evaluate and adjust any text** | *Avaliar / ajustar com IA* on every section and entry: paste any text, even longer than LinkedIn allows, and get a 0-10 review (what works, prioritized fixes, missing keywords, generic phrases, length check) or a one-click rewrite: shorten to the limit, more technical, big tech focus, banks focus, English version, grammar fix, or your own instruction. The rewrite is shown with a word-level diff. |
 | **AI per section** | *Sugerir com IA* on any section, or on one experience or project entry, shows the rewrite side by side with the current text. Use it in the draft or send it to the approval queue. |
 | **Profile audit from PDF** | Upload LinkedIn's *Save to PDF* export. The auditor scores the profile 0-100 against seven recruiter criteria, lists prioritized changes and triggers rewrites of the weak sections. |
 | **Import** | Fill the editor from the PDF (structured extraction) or from the latest audit. |
@@ -62,6 +63,7 @@ flowchart LR
         AUD[Profile Auditor]
         IMP[Profile Importer]
         OPT[Profile Optimizer]
+        REV[Section Reviewer]
         RA[Reference Analyst]
         PW[Post Writer]
         ENG[Engagement]
@@ -71,6 +73,7 @@ flowchart LR
     PDF --> IMP --> ED
     AUD -- extracted sections --> ED
     ED -- "Sugerir com IA" --> OPT
+    ED -- "Avaliar / ajustar" --> REV
     REF --> RA -- patterns and benchmark --> ED
     SRC --> PW
     TXT --> ENG
@@ -106,6 +109,7 @@ stateDiagram-v2
 |---|---|---|---|
 | **Profile Auditor** | Profile PDF or pasted sections | Score 0-100, per-criterion findings, prioritized changes, extracted section text | Report in the hub |
 | **Profile Importer** | Profile PDF | Every section as structured fields, copied verbatim | Fills the profile editor |
+| **Section Reviewer** | Any text pasted for a section or entry | Score 0-10, strengths, prioritized fixes, keyword gaps, generic phrases; or a targeted rewrite | Profile editor (then draft or queue) |
 | **Profile Optimizer** | One section or one entry | Rewrite tuned for recruiter search, list of changes, keywords | Copy + deep link (no public profile API) |
 | **Reference Analyst** | A profile the owner admires, plus the owner's draft | Patterns per section and how to apply them; a benchmark of strong profiles | Tips in the profile editor |
 | **Post Writer** | Project, achievement or study | Post with hashtags and the reasoning behind its angle | **Posts API, automatically after approval** |
@@ -127,6 +131,12 @@ validation on the server.
 - **AI suggestions.** The suggestion appears next to the current text and is editable. *Usar no
   rascunho* replaces the draft; *Enviar para a fila* creates a pending profile update in the
   approval queue.
+- **Evaluate or adjust pasted text.** *Avaliar / ajustar com IA* opens a panel with the
+  current text, or anything you paste, with no length cap (the counter turns red and shows how
+  many characters are over the limit). *Avaliar com IA* returns a structured review; the quick
+  buttons rewrite the text for a goal, and *Encurtar para o limite* retries once if the model
+  misses the limit. Results show before and after with a word-level diff, and can be used in the
+  draft, evaluated again or sent to the queue.
 - **Import.** *Importar do PDF* extracts every section from LinkedIn's PDF export; *Importar da
   última auditoria* reuses the text the auditor already extracted.
 
@@ -301,6 +311,7 @@ app/
 │   ├── profile_importer.py
 │   ├── profile_optimizer.py
 │   ├── reference_analyst.py
+│   ├── section_reviewer.py
 │   ├── post_writer.py
 │   └── engagement.py
 ├── services/
@@ -322,7 +333,7 @@ tests/                       # unit and HTTP tests, offline
 ## Testing
 
 ```bash
-python -m pytest -q       # 72 tests, no network required
+python -m pytest -q       # 91 tests, no network required
 python -m ruff check . && python -m ruff format --check .
 ```
 

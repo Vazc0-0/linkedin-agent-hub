@@ -131,3 +131,28 @@ ul.plain { margin:4px 0; padding-left:18px; } ul.plain li { margin:3px 0; font-s
 @media (max-width:1150px) { .profile-layout { grid-template-columns:200px minmax(0,1fr); } .ptips { position:static; grid-column:1 / -1; max-height:none; } }
 @media (max-width:760px) { .profile-layout { grid-template-columns:1fr; } .pnav { position:static; max-height:none; } .compare { grid-template-columns:1fr; } }
 .hints li.ok { color:inherit; font-weight:400; }
+
+/* ---------- evaluate / adjust with AI ---------- */
+.workbench { border:1px solid #c9b6dd; background:#faf7fd; border-radius:8px; padding:12px 14px; margin-top:12px; }
+.workbench h3 { margin:0; }
+.workbench .wb-input { margin-top:6px; }
+.actions.left { justify-content:flex-start; align-items:center; }
+.actions.left .btn.ok { margin-left:auto; }
+.quick { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
+.custom-row { display:flex; gap:8px; margin-top:8px; align-items:center; }
+.custom-row input { flex:1; }
+.ai-row { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
+.wb-result:not(:empty) { margin-top:12px; }
+.review { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+.review-head { display:flex; gap:12px; align-items:center; }
+.review-head .score { margin-left:0; flex:none; }
+.review-head p { margin:2px 0 0; }
+.review h3 { font-size:14px; margin:12px 0 4px; }
+ol.fixes { margin:4px 0; padding-left:20px; } ol.fixes li { margin:6px 0; font-size:14px; }
+.prio { display:inline-block; font-size:11px; font-weight:700; border-radius:6px; padding:0 5px; margin-right:6px; color:#fff; background:var(--muted); }
+.prio.p1 { background:var(--danger); } .prio.p2 { background:var(--warn); }
+.good-list li::marker { color:var(--ok); }
+.chip.weak { border-color:#f3b8b0; background:#fdecea; }
+pre.diff { margin:0; max-height:360px; overflow:auto; background:#fff; border:1px solid var(--line); font:14px/1.5 system-ui, sans-serif; }
+pre.diff del { background:#fdecea; color:#8a1c0d; }
+pre.diff ins { background:#e3f4ea; color:#03502c; text-decoration:none; }

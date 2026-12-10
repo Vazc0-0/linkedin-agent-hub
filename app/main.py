@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlmodel import Session, func, select
 
 from app import db
@@ -22,6 +22,7 @@ from app.agents.profile_auditor import MAX_PDF_BYTES, InvalidPDF
 from app.agents.profile_importer import ProfileImporter
 from app.agents.profile_optimizer import rationale_text
 from app.agents.reference_analyst import ReferenceAnalyst
+from app.agents.section_reviewer import RewriteMode, SectionReviewer
 from app.config import get_settings
 from app.linkedin.client import LinkedInClient, LinkedInError, new_state
 from app.llm import LLM, LLMError, get_llm
@@ -311,24 +312,93 @@ class SuggestBody(BaseModel):
 @app.post("/api/profile/{section}/suggest")
 def suggest_profile_section(section: str, body: SuggestBody, llm: LLMDep):
     target = _optimizable(_section(section))
-    notes = []
-    if body.entry:
-        notes.append(
-            "Rewrite only this single entry's description. Return just the description text, "
-            "without the title, company or dates."
-        )
-    if body.confidential:
-        notes.append(
-            "The numbers of this entry are confidential: never add metrics, clients or values. "
-            "Describe the impact qualitatively."
-        )
-    result = _llm_call(lambda: ProfileOptimizer(llm).suggest(target, body.text, " ".join(notes)))
+    note = _entry_notes(body.entry, body.confidential, "Rewrite")
+    result = _llm_call(lambda: ProfileOptimizer(llm).suggest(target, body.text, note))
     if isinstance(result, JSONResponse):
         return result
     return {
         "proposed_text": result.proposed_text,
         "changes": result.changes,
         "keywords": result.keywords,
+    }
+
+
+def _entry_notes(entry: bool, confidential: bool, verb: str) -> str:
+    notes = []
+    if entry:
+        notes.append(
+            f"{verb} only this single entry's description. Return just the description text, "
+            "without the title, company or dates."
+        )
+    if confidential:
+        notes.append(
+            "The numbers of this entry are confidential: never add metrics, clients or values. "
+            "Describe the impact qualitatively."
+        )
+    return " ".join(notes)
+
+
+MAX_PASTE = 20_000  # pasted text may exceed LinkedIn's limit, but not without bound
+
+
+class ReviewBody(BaseModel):
+    text: str = Field(max_length=MAX_PASTE)
+    entry: bool = False
+    field: str = ""  # entry field the text belongs to, e.g. "description"
+    confidential: bool = False
+
+
+class RewriteBody(ReviewBody):
+    mode: RewriteMode
+    instruction: str = Field(default="", max_length=500)
+
+
+def _length(section: str, body: ReviewBody) -> dict:
+    limit = profile_store.text_limit(section, body.field if body.entry else "")
+    return {"length": len(body.text), "limit": limit, "over": max(len(body.text) - limit, 0)}
+
+
+@app.post("/api/profile/{section}/review")
+def review_profile_text(section: str, body: ReviewBody, llm: LLMDep):
+    """Evaluate any pasted text for a section, even text longer than LinkedIn allows."""
+    target = _optimizable(_section(section))
+    if not body.text.strip():
+        return _api_error("Cole ou escreva um texto para avaliar.", 422)
+    length = _length(section, body)
+    note = _entry_notes(body.entry, body.confidential, "Evaluate")
+    result = _llm_call(
+        lambda: SectionReviewer(llm).review(target, body.text, length["limit"], note)
+    )
+    if isinstance(result, JSONResponse):
+        return result
+    return {**result.model_dump(), **length}
+
+
+@app.post("/api/profile/{section}/rewrite")
+def rewrite_profile_text(section: str, body: RewriteBody, llm: LLMDep):
+    """Quick adjustments: shorten to the limit, more technical, English version..."""
+    target = _optimizable(_section(section))
+    if not body.text.strip():
+        return _api_error("Cole ou escreva um texto para ajustar.", 422)
+    if body.mode is RewriteMode.CUSTOM and not body.instruction.strip():
+        return _api_error("Escreva a instrução personalizada.", 422)
+    length = _length(section, body)
+    note = _entry_notes(body.entry, body.confidential, "Adjust")
+    result = _llm_call(
+        lambda: SectionReviewer(llm).rewrite(
+            target, body.text, body.mode, length["limit"], body.instruction, note
+        )
+    )
+    if isinstance(result, JSONResponse):
+        return result
+    limit = length["limit"]
+    return {
+        "text": result.text,
+        "changes": result.changes,
+        "mode": body.mode.value,
+        "length": len(result.text),
+        "limit": limit,
+        "over": max(len(result.text) - limit, 0) if limit else 0,
     }
 
 
