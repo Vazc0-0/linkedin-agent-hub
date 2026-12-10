@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Novo rascunho · LinkedIn Agent Hub{% endblock %}
+{% block content %}
+<p class="lead">Cada agente gera um rascunho que vai para a fila. Nada é publicado sem a sua aprovação.</p>
+<div class="grid">
+  <form class="card" method="post" action="/agents/post">
+    <h2>Post Writer</h2>
+    <p class="muted">Post sobre um projeto, conquista ou estudo.</p>
+    <label>Tipo
+      <select name="kind">
+        {% for k in source_kinds %}<option value="{{ k.value }}">{{ {"project":"Projeto","achievement":"Conquista","study":"Estudo"}[k.value] }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Título <input name="title" required></label>
+    <label>Detalhes (o que fez, stack, resultado) <textarea name="details" rows="6" required></textarea></label>
+    <label>Link (opcional) <input name="link" type="url"></label>
+    <button class="btn ok">Gerar post</button>
+  </form>
+
+  <form class="card" method="post" action="/agents/profile">
+    <h2>Profile Optimizer</h2>
+    <p class="muted">Reescreve uma seção do perfil para SWE / FDE.</p>
+    <label>Seção
+      <select name="section">
+        {% for s in sections %}<option value="{{ s.value }}">{{ {"headline":"Título (headline)","about":"Sobre","experience":"Experiência","skills":"Competências"}[s.value] }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Texto atual <textarea name="current_text" rows="8"></textarea></label>
+    <button class="btn ok">Sugerir melhoria</button>
+  </form>
+
+  <form class="card" method="post" action="/agents/comment">
+    <h2>Engagement: comentário</h2>
+    <p class="muted">Comentário relevante em um post.</p>
+    <label>Autor <input name="author"></label>
+    <label>URL do post <input name="post_url" type="url"></label>
+    <label>Texto do post <textarea name="post_text" rows="6" required></textarea></label>
+    <button class="btn ok">Sugerir comentário</button>
+  </form>
+
+  <form class="card" method="post" action="/agents/message">
+    <h2>Engagement: mensagem</h2>
+    <p class="muted">Resposta a uma conversa. Só sai com sua permissão.</p>
+    <label>Contato <input name="contact"></label>
+    <label>Conversa <textarea name="conversation" rows="8" required></textarea></label>
+    <button class="btn ok">Sugerir resposta</button>
+  </form>
+</div>
+{% endblock %}

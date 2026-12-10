@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}LinkedIn Agent Hub{% endblock %}</title>
+  <link rel="stylesheet" href="/static/hub.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">LinkedIn Agent Hub</a>
+    <nav>
+      <a href="/">Fila de aprovação</a>
+      <a href="/new" class="primary">Novo rascunho</a>
+    </nav>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+  <script>
+    document.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-copy]");
+      if (!btn) return;
+      const text = document.getElementById(btn.dataset.copy).value;
+      await navigator.clipboard.writeText(text);
+      btn.textContent = "Copiado";
+      setTimeout(() => (btn.textContent = "Copiar texto"), 1500);
+    });
+    document.querySelectorAll("textarea[data-count]").forEach((ta) => {
+      const out = document.getElementById(ta.dataset.count);
+      const update = () => { out.textContent = ta.value.length + " / 3000"; out.classList.toggle("over", ta.value.length > 3000); };
+      ta.addEventListener("input", update); update();
+    });
+  </script>
+</body>
+</html>

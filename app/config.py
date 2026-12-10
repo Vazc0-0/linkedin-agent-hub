@@ -1,0 +1,30 @@
+"""Application settings, loaded from environment variables or a .env file."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    llm_provider: Literal["claude", "fake"] = "claude"
+    claude_model: str = "claude-opus-5-5"
+
+    linkedin_client_id: str = ""
+    linkedin_client_secret: str = ""
+    linkedin_redirect_uri: str = "http://localhost:8000/linkedin/callback"
+    linkedin_api_version: str = "202611"
+
+    database_url: str = "sqlite:///./hub.db"
+    content_language: Literal["pt-BR", "en"] = "pt-BR"
+
+    @property
+    def linkedin_configured(self) -> bool:
+        return bool(self.linkedin_client_id and self.linkedin_client_secret)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
