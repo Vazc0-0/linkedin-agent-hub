@@ -50,3 +50,4 @@ pre { white-space:pre-wrap; font:13px/1.5 ui-monospace, monospace; background:va
 @media (max-width:700px) { .grid2 { grid-template-columns:1fr; } }
 .upload { margin-top:12px; padding:14px; border:1px solid var(--line); border-radius:8px; }
 .paste { margin-top:14px; } .paste summary { font-size:14px; color:var(--ink); }
+.flash-error { background:#fdecea; border-color:#f3b8b0; color:#8a1c0d; }

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
@@ -21,6 +23,7 @@ from app.llm import LLM, LLMError, get_llm
 from app.models import Action, ActionKind, ActionStatus, LinkedInToken, SourceKind
 from app.services import approval, workflows
 
+logger = logging.getLogger("hub")
 WEB = Path(__file__).parent / "web"
 templates = Jinja2Templates(directory=WEB / "templates")
 
@@ -53,9 +56,20 @@ LLMDep = Annotated[LLM, Depends(get_llm)]
 LinkedInDep = Annotated[LinkedInClient | None, Depends(get_linkedin)]
 
 
-def _back(status: str = "pending", flash: str = "") -> RedirectResponse:
-    url = f"/?status={status}" + (f"&flash={flash}" if flash else "")
-    return RedirectResponse(url, status_code=303)
+def _back(status: str = "pending", flash: str = "", error: bool = False) -> RedirectResponse:
+    query = {"status": status}
+    if flash:
+        query["flash"] = flash
+    if error:
+        query["level"] = "error"
+    return RedirectResponse(f"/?{urlencode(query)}", status_code=303)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception):
+    """Never show a bare 500: log the traceback and send the user back with a message."""
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return _back(flash=f"Erro inesperado ({type(exc).__name__}). Veja o terminal.", error=True)
 
 
 def _get(session: Session, action_id: int) -> Action:
@@ -69,7 +83,13 @@ def _get(session: Session, action_id: int) -> Action:
 
 
 @app.get("/")
-def hub(request: Request, session: SessionDep, status: str = "pending", flash: str = ""):
+def hub(
+    request: Request,
+    session: SessionDep,
+    status: str = "pending",
+    flash: str = "",
+    level: str = "info",
+):
     try:
         selected = ActionStatus(status)
     except ValueError:
@@ -87,6 +107,7 @@ def hub(request: Request, session: SessionDep, status: str = "pending", flash: s
             "statuses": list(ActionStatus),
             "counts": counts,
             "flash": flash,
+            "flash_error": level == "error",
             "linkedin_connected": approval.current_token(session) is not None,
             "linkedin_configured": get_settings().linkedin_configured,
         },
@@ -109,9 +130,9 @@ def _run(session: Session, make_actions) -> RedirectResponse:
     try:
         result = make_actions()
     except LLMError as exc:
-        return _back(flash=f"Erro do agente: {exc}")
+        return _back(flash=f"Erro do agente: {exc}", error=True)
     except InvalidPDF as exc:
-        return _back(flash=f"PDF inválido: {exc}")
+        return _back(flash=f"PDF inválido: {exc}", error=True)
     actions = result if isinstance(result, list) else [result]
     for action in actions:
         approval.enqueue(session, action)

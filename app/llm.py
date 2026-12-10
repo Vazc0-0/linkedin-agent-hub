@@ -34,9 +34,19 @@ class LLM(Protocol):
 class ClaudeLLM:
     """Structured generation with Claude (validated against a Pydantic schema)."""
 
-    def __init__(self, model: str, client: anthropic.Anthropic | None = None) -> None:
+    def __init__(
+        self, model: str, client: anthropic.Anthropic | None = None, api_key: str = ""
+    ) -> None:
         self.model = model
-        self.client = client or anthropic.Anthropic()
+        # The SDK only reads os.environ; pass the key explicitly so a value in .env works.
+        self.client = client
+        self._api_key = api_key
+
+    def _client(self) -> anthropic.Anthropic:
+        if self.client is None:  # built lazily so a missing credential surfaces as LLMError
+            key = self._api_key
+            self.client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+        return self.client
 
     def generate(
         self, *, system: str, prompt: str, schema: type[T], pdfs: Sequence[bytes] = ()
@@ -55,29 +65,48 @@ class ClaudeLLM:
         ]
         content.append({"type": "text", "text": prompt})
         try:
-            response = self.client.beta.messages.parse(
-                model=self.model,
-                max_tokens=16000,
-                system=system,
-                messages=[{"role": "user", "content": content}],
-                output_format=schema,
-                output_config={"effort": "medium"},
-                # If a safety classifier declines, retry on a fallback model in the same call.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
-            )
+            response = self._call(system, content, schema)
+        except anthropic.AuthenticationError as exc:
+            raise LLMError(
+                "Chave da API do Claude inválida. Confira ANTHROPIC_API_KEY no .env."
+            ) from exc
+        except anthropic.PermissionDeniedError as exc:
+            raise LLMError(f"Sem permissão na API do Claude: {exc.message}") from exc
         except anthropic.RateLimitError as exc:
-            raise LLMError("Claude rate limit reached, try again in a moment.") from exc
+            raise LLMError(
+                "Limite de uso da API do Claude atingido. Tente de novo em instantes."
+            ) from exc
         except anthropic.APIStatusError as exc:
-            raise LLMError(f"Claude API error {exc.status_code}: {exc.message}") from exc
+            raise LLMError(f"Erro {exc.status_code} da API do Claude: {exc.message}") from exc
         except anthropic.APIConnectionError as exc:
-            raise LLMError("Could not reach the Claude API.") from exc
+            raise LLMError("Não foi possível conectar à API do Claude.") from exc
+        except (TypeError, anthropic.CredentialsError) as exc:
+            # The SDK raises these before sending anything when no credential is configured.
+            if isinstance(exc, TypeError) and "authentication" not in str(exc).lower():
+                raise
+            raise LLMError(
+                "Nenhuma credencial do Claude encontrada. Preencha ANTHROPIC_API_KEY no .env "
+                "e reinicie o servidor."
+            ) from exc
 
         if response.stop_reason == "refusal":
-            raise LLMError("The model declined to draft this content.")
+            raise LLMError("O modelo se recusou a gerar este conteúdo.")
         if response.stop_reason == "max_tokens" or response.parsed_output is None:
-            raise LLMError("The model response was incomplete.")
+            raise LLMError("A resposta do modelo veio incompleta. Tente de novo.")
         return response.parsed_output
+
+    def _call(self, system: str, content: list, schema: type[T]):
+        return self._client().beta.messages.parse(
+            model=self.model,
+            max_tokens=16000,
+            system=system,
+            messages=[{"role": "user", "content": content}],
+            output_format=schema,
+            output_config={"effort": "medium"},
+            # If a safety classifier declines, retry on a fallback model in the same call.
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        )
 
 
 class FakeLLM:
@@ -125,4 +154,4 @@ def get_llm() -> LLM:
     settings = get_settings()
     if settings.llm_provider == "fake":
         return FakeLLM()
-    return ClaudeLLM(model=settings.claude_model)
+    return ClaudeLLM(model=settings.claude_model, api_key=settings.anthropic_api_key)

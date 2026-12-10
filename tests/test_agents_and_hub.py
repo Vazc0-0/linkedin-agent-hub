@@ -112,3 +112,21 @@ def test_local_persona_takes_precedence(tmp_path, monkeypatch):
     assert base.load_persona() == "template"
     (tmp_path / "persona.local.md").write_text("real")
     assert base.load_persona() == "real"
+
+
+def test_unexpected_errors_redirect_with_a_message(session, fake_llm):
+    from fastapi.testclient import TestClient
+
+    from app.llm import get_llm
+    from app.main import app
+
+    class Broken:
+        def generate(self, **kwargs):
+            raise RuntimeError("boom")
+
+    app.dependency_overrides[get_llm] = lambda: Broken()
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.post("/agents/audit-pdf", files={"pdf": ("p.pdf", MINIMAL_PDF, "application/pdf")})
+    app.dependency_overrides.clear()
+    assert r.status_code == 200
+    assert "Erro inesperado (RuntimeError)" in r.text

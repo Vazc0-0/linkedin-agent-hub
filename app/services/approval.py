@@ -1,4 +1,4 @@
-"""The approval workflow: the only path from an agent draft to LinkedIn.
+r"""The approval workflow: the only path from an agent draft to LinkedIn.
 
 PENDING --approve--> APPROVED --(post: publish via API)--> DONE | FAILED
    |                     \--(profile/comment/DM: user applies it)--> DONE

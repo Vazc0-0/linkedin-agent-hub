@@ -50,3 +50,34 @@ def test_refusal_becomes_llm_error():
     llm = ClaudeLLM("claude-opus-5-5", client=fake_claude({}, stop_reason="refusal"))
     with pytest.raises(LLMError):
         llm.generate(system="s", prompt="p", schema=Out)
+
+
+def test_api_key_from_settings_is_passed_to_the_sdk(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    llm = ClaudeLLM("claude-opus-5-5", api_key="sk-from-dotenv")
+    assert llm._client().api_key == "sk-from-dotenv"
+
+
+def test_missing_credentials_become_a_friendly_error(monkeypatch):
+    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", "/nonexistent")
+    llm = ClaudeLLM("claude-opus-5-5")
+    with pytest.raises(LLMError, match="credencial"):
+        llm.generate(system="s", prompt="p", schema=Out)
+
+
+def test_auth_error_is_translated():
+    def handler(request):
+        return httpx.Response(
+            401,
+            json={"type": "error", "error": {"type": "authentication_error", "message": "bad key"}},
+        )
+
+    client = anthropic.Anthropic(
+        api_key="bad",
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(LLMError, match="inválida"):
+        ClaudeLLM("claude-opus-5-5", client=client).generate(system="s", prompt="p", schema=Out)

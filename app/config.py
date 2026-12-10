@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     llm_provider: Literal["claude", "fake"] = "claude"
+    # Read from .env too. Empty means the SDK falls back to `ant auth login` credentials.
+    anthropic_api_key: str = ""
     claude_model: str = "claude-opus-5-5"
 
     linkedin_client_id: str = ""
