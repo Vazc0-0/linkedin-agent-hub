@@ -5,24 +5,36 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
 from app import db
 from app.agents import Engagement, PostWriter, ProfileOptimizer, ProfileSection
 from app.agents.profile_auditor import MAX_PDF_BYTES, InvalidPDF
+from app.agents.profile_importer import ProfileImporter
+from app.agents.profile_optimizer import rationale_text
+from app.agents.reference_analyst import ReferenceAnalyst
 from app.config import get_settings
 from app.linkedin.client import LinkedInClient, LinkedInError, new_state
 from app.llm import LLM, LLMError, get_llm
-from app.models import Action, ActionKind, ActionStatus, LinkedInToken, SourceKind
+from app.models import (
+    Action,
+    ActionKind,
+    ActionStatus,
+    LinkedInToken,
+    ReferenceNote,
+    SourceKind,
+)
 from app.services import approval, workflows
+from app.services import profile as profile_store
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
 logger = logging.getLogger("hub")
@@ -71,6 +83,8 @@ def _back(status: str = "pending", flash: str = "", error: bool = False) -> Redi
 async def unexpected_error(request: Request, exc: Exception):
     """Never show a bare 500: log the traceback and send the user back with a message."""
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"error": f"Erro inesperado ({type(exc).__name__})."}, 500)
     return _back(flash=f"Erro inesperado ({type(exc).__name__}). Veja o terminal.", error=True)
 
 
@@ -179,7 +193,8 @@ def run_profile_audit(
         ProfileSection.EXPERIENCE: experience,
         ProfileSection.SKILLS: skills,
     }
-    return _run(session, lambda: workflows.audit_profile(llm, profile))
+    remember = lambda audit: profile_store.remember_audit(session, audit)  # noqa: E731
+    return _run(session, lambda: workflows.audit_profile(llm, profile, remember))
 
 
 @app.post("/agents/audit-pdf")
@@ -190,7 +205,11 @@ async def run_profile_audit_pdf(
     filename = pdf.filename or "perfil.pdf"
     # The LLM call blocks for minutes: run it off the event loop so the hub stays responsive.
     return await run_in_threadpool(
-        _run, session, lambda: workflows.audit_profile_pdf(llm, data, filename)
+        _run,
+        session,
+        lambda: workflows.audit_profile_pdf(
+            llm, data, filename, lambda audit: profile_store.remember_audit(session, audit)
+        ),
     )
 
 
@@ -213,6 +232,217 @@ def run_message_reply(
     contact: Annotated[str, Form()] = "",
 ):
     return _run(session, lambda: Engagement(llm).reply_to_message(conversation, contact))
+
+
+# ---------- Profile editor ----------
+# JSON endpoints for /profile. They are plain `def`, so FastAPI runs them in its
+# threadpool: a slow LLM call never blocks the rest of the hub.
+
+
+def _api_error(message: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status)
+
+
+def _llm_call(fn):
+    """Run an agent call and turn its expected failures into JSON errors."""
+    try:
+        return fn()
+    except LLMError as exc:
+        return _api_error(f"Erro do agente: {exc}", 502)
+    except InvalidPDF as exc:
+        return _api_error(f"PDF inválido: {exc}", 400)
+
+
+def _section(section: str) -> str:
+    if section not in profile_store.SPEC:
+        raise HTTPException(404, "Seção desconhecida")
+    return section
+
+
+def _optimizable(section: str) -> ProfileSection:
+    try:
+        return ProfileSection(section)
+    except ValueError as exc:
+        raise HTTPException(400, "Esta seção não tem sugestão por IA") from exc
+
+
+@app.get("/profile")
+def profile_page(request: Request, session: SessionDep):
+    s = get_settings()
+    return templates.TemplateResponse(
+        request,
+        "profile.html",
+        {
+            "boot": {
+                "sections": profile_store.SECTIONS,
+                "data": profile_store.load_all(session),
+                "keywords": s.keywords,
+                "has_audit": profile_store.get_value(session, profile_store.AUDIT_SECTIONS_KEY)
+                is not None,
+            }
+        },
+    )
+
+
+@app.get("/api/profile")
+def get_profile(session: SessionDep):
+    return profile_store.load_all(session)
+
+
+class SectionBody(BaseModel):
+    data: Any
+
+
+@app.put("/api/profile/{section}")
+def put_profile_section(section: str, body: SectionBody, session: SessionDep):
+    try:
+        row = profile_store.save(session, _section(section), body.data)
+    except ValueError as exc:
+        return _api_error(str(exc), 422)
+    return {"ok": True, "data": row.data, "updated_at": row.updated_at.isoformat()}
+
+
+class SuggestBody(BaseModel):
+    text: str = ""
+    entry: bool = False  # rewrite one entry's description instead of the whole section
+    confidential: bool = False
+
+
+@app.post("/api/profile/{section}/suggest")
+def suggest_profile_section(section: str, body: SuggestBody, llm: LLMDep):
+    target = _optimizable(_section(section))
+    notes = []
+    if body.entry:
+        notes.append(
+            "Rewrite only this single entry's description. Return just the description text, "
+            "without the title, company or dates."
+        )
+    if body.confidential:
+        notes.append(
+            "The numbers of this entry are confidential: never add metrics, clients or values. "
+            "Describe the impact qualitatively."
+        )
+    result = _llm_call(lambda: ProfileOptimizer(llm).suggest(target, body.text, " ".join(notes)))
+    if isinstance(result, JSONResponse):
+        return result
+    return {
+        "proposed_text": result.proposed_text,
+        "changes": result.changes,
+        "keywords": result.keywords,
+    }
+
+
+class QueueBody(BaseModel):
+    content: str
+    current_text: str = ""
+    changes: list[str] = []
+    keywords: list[str] = []
+
+
+@app.post("/api/profile/{section}/queue")
+def queue_profile_section(section: str, body: QueueBody, session: SessionDep):
+    target = _optimizable(_section(section))
+    if not body.content.strip():
+        return _api_error("O texto sugerido está vazio.", 422)
+    action = Action(
+        kind=ActionKind.PROFILE_UPDATE,
+        agent="profile_optimizer",
+        title=f"Atualizar {target.value}",
+        content=body.content,
+        rationale=rationale_text(body.changes, body.keywords),
+        target=target.value,
+        context=body.current_text,
+    )
+    approval.enqueue(session, action)
+    return {"ok": True, "id": action.id}
+
+
+@app.post("/api/profile/import/audit")
+def import_profile_from_audit(session: SessionDep):
+    try:
+        updated = profile_store.import_from_audit(session)
+    except LookupError as exc:
+        return _api_error(str(exc), 404)
+    return {"updated": updated, "data": profile_store.load_all(session)}
+
+
+@app.post("/api/profile/import/pdf")
+def import_profile_from_pdf(session: SessionDep, llm: LLMDep, pdf: Annotated[UploadFile, File()]):
+    data = pdf.file.read(MAX_PDF_BYTES + 1)
+    imported = _llm_call(lambda: ProfileImporter(llm).run_pdf(data))
+    if isinstance(imported, JSONResponse):
+        return imported
+    updated = profile_store.import_profile(session, imported)
+    return {"updated": updated, "data": profile_store.load_all(session)}
+
+
+# ---------- References ----------
+
+
+def _note_json(note: ReferenceNote) -> dict:
+    return {
+        "id": note.id,
+        "label": note.label,
+        "summary": note.summary,
+        "patterns": note.patterns,
+        "keywords": note.keywords,
+        "avoid": note.avoid,
+        "created_at": note.created_at.isoformat(),
+    }
+
+
+def _benchmark_json(session: Session) -> dict | None:
+    stored = profile_store.get_value(session, profile_store.BENCHMARK_KEY)
+    if stored is None:
+        return None
+    return {**stored.value, "updated_at": stored.updated_at.isoformat()}
+
+
+@app.get("/api/references")
+def get_references(session: SessionDep):
+    notes = session.exec(select(ReferenceNote).order_by(ReferenceNote.id.desc())).all()
+    return {
+        "links": profile_store.search_links(),
+        "benchmark": _benchmark_json(session),
+        "notes": [_note_json(n) for n in notes],
+    }
+
+
+@app.post("/api/references/analyze")
+def analyze_reference(
+    session: SessionDep,
+    llm: LLMDep,
+    label: Annotated[str, Form()] = "",
+    text: Annotated[str, Form()] = "",
+    pdf: Annotated[UploadFile | None, File()] = None,
+):
+    pdfs = [pdf.file.read(MAX_PDF_BYTES + 1)] if pdf is not None and pdf.filename else []
+    if not pdfs and len(text.strip()) < 80:
+        return _api_error("Cole o texto do perfil de referência ou envie o PDF dele.", 422)
+    mine = profile_store.profile_text(profile_store.load_all(session))
+    analysis = _llm_call(lambda: ReferenceAnalyst(llm).analyze(mine, text, pdfs))
+    if isinstance(analysis, JSONResponse):
+        return analysis
+    return _note_json(profile_store.save_reference(session, label, analysis))
+
+
+@app.delete("/api/references/{note_id}")
+def delete_reference(note_id: int, session: SessionDep):
+    note = session.get(ReferenceNote, note_id)
+    if note is None:
+        raise HTTPException(404, "Referência não encontrada")
+    session.delete(note)
+    session.commit()
+    return {"ok": True}
+
+
+@app.post("/api/references/benchmark")
+def refresh_benchmark(session: SessionDep, llm: LLMDep):
+    result = _llm_call(lambda: ReferenceAnalyst(llm).benchmark(profile_store.benchmark_target()))
+    if isinstance(result, JSONResponse):
+        return result
+    profile_store.put_value(session, profile_store.BENCHMARK_KEY, result.model_dump(mode="json"))
+    return _benchmark_json(session)
 
 
 # ---------- Approval actions ----------

@@ -49,7 +49,7 @@
     <p class="muted">Reescreve uma seção do perfil para SWE / FDE.</p>
     <label>Seção
       <select name="section">
-        {% for s in sections %}<option value="{{ s.value }}">{{ {"headline":"Título (headline)","about":"Sobre","experience":"Experiência","skills":"Competências"}[s.value] }}</option>{% endfor %}
+        {% for s in sections %}<option value="{{ s.value }}">{{ s.label }}</option>{% endfor %}
       </select>
     </label>
     <label>Texto atual <textarea name="current_text" rows="8"></textarea></label>

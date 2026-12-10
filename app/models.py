@@ -7,6 +7,7 @@ approval queue. Nothing reaches LinkedIn until a human approves it.
 from datetime import UTC, datetime
 from enum import StrEnum
 
+from sqlalchemy import JSON, Column
 from sqlmodel import Field, SQLModel
 
 
@@ -73,3 +74,38 @@ class LinkedInToken(SQLModel, table=True):
     access_token: str
     person_urn: str
     expires_at: datetime
+
+
+class ProfileEntry(SQLModel, table=True):
+    """The owner's working draft of one LinkedIn profile section, edited in /profile.
+
+    ``data`` is a string for text sections, a list of entries for list sections and a
+    dict for form and checklist sections (see ``app.services.profile.SECTIONS``).
+    """
+
+    section: str = Field(primary_key=True)
+    data: dict | list | str = Field(sa_column=Column(JSON, nullable=False))
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class StoredValue(SQLModel, table=True):
+    """Small JSON cache: the latest audit's extracted sections, the benchmark."""
+
+    key: str = Field(primary_key=True)
+    value: dict | list = Field(sa_column=Column(JSON, nullable=False))
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class ReferenceNote(SQLModel, table=True):
+    """Patterns the Reference Analyst found in a profile the owner admires.
+
+    Only the analysis is stored, never the reference profile's text.
+    """
+
+    id: int | None = Field(default=None, primary_key=True)
+    label: str
+    summary: str
+    patterns: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    keywords: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    avoid: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    created_at: datetime = Field(default_factory=utcnow)

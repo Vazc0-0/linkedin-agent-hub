@@ -44,7 +44,8 @@ class ProfileAudit(BaseModel):
         description="Sections weak enough that a full rewrite is worth drafting"
     )
     current_sections: list[SectionText] = Field(
-        description="Current text of headline, about, experience and skills as found in the input"
+        description="Current text of each profile section found in the input (headline, about, "
+        "experience, education, skills, projects, certifications, languages...)"
     )
 
 

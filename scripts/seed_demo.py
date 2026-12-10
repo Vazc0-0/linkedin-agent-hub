@@ -6,7 +6,8 @@ Usage: python -m scripts.seed_demo   (uses DATABASE_URL from .env)
 from sqlmodel import Session
 
 from app import db
-from app.models import Action, ActionKind, ActionStatus
+from app.models import Action, ActionKind, ActionStatus, ReferenceNote
+from app.services import profile
 
 DEMO = [
     Action(
@@ -108,12 +109,132 @@ DEMO = [
 ]
 
 
+# A fictional profile draft for the /profile editor (no real person).
+DEMO_PROFILE = {
+    "headline": "Software Engineer em formação | Python · Java · Spring Boot | APIs REST e Azure",
+    "about": (
+        "Construo automações e integrações que rodam em produção: APIs REST em Python e Java, "
+        "funções serverless na Azure e pipelines de dados.\n\n"
+        "Hoje estudo Ciência da Computação e trabalho com automação em nuvem. Gosto de pegar "
+        "um problema ambíguo, conversar com quem usa e entregar algo que funciona.\n\n"
+        "Projetos e código: github.com/seu-usuario. Fale comigo por mensagem."
+    ),
+    "experience": [
+        {
+            "title": "Estagiário em Automação e Integrações",
+            "company": "Empresa de TI",
+            "dates": "abr 2026 - o momento",
+            "location": "São Paulo, SP",
+            "description": (
+                "- Desenvolvi fluxos serverless com Azure Functions e Logic Apps\n"
+                "- Integrei APIs REST de monitoramento a relatórios em Power BI\n"
+                "- Automatizei pipelines de ETL em Python com Pandas"
+            ),
+            "confidential": True,
+        },
+        {
+            "title": "Professor de programação",
+            "company": "Escola de tecnologia",
+            "dates": "ago 2024 - fev 2025",
+            "location": "São Paulo, SP",
+            "description": "Responsável por aulas de Java e Python.",
+            "confidential": False,
+        },
+    ],
+    "education": [
+        {
+            "school": "Universidade",
+            "degree": "Bacharelado em Ciência da Computação",
+            "dates": "2025 - 2028",
+            "description": "",
+        }
+    ],
+    "skills": [
+        {"name": n, "pinned": i < 3}
+        for i, n in enumerate(
+            [
+                "Python",
+                "Java",
+                "Spring Boot",
+                "SQL",
+                "APIs REST",
+                "Microsoft Azure",
+                "Git",
+                "PostgreSQL",
+                "Pandas",
+                "ETL",
+            ]
+        )
+    ],
+    "projects": [
+        {
+            "name": "LinkedIn Agent Hub",
+            "stack": "Python, FastAPI, Gemini, SQLModel",
+            "link": "https://github.com/Vazc0-0/linkedin-agent-hub",
+            "description": "Sistema multiagente com fila de aprovação humana.",
+        }
+    ],
+    "languages": [{"language": "Inglês", "level": "Proficiência profissional"}],
+    "custom_url": "seu-nome-dev",
+    "open_to_work": {
+        "roles": "Software Engineer, Junior Software Engineer",
+        "locations": "São Paulo",
+        "workplace": "Híbrido ou remoto",
+        "start": "Imediato",
+        "visibility": "Só recrutadores",
+    },
+    "photo_banner": {"photo": True, "photo_frame": True, "public": True},
+}
+
+DEMO_BENCHMARK = {
+    "target": "Software Engineer / Junior Software Engineer candidates aiming at big techs",
+    "sections": [
+        {
+            "section": "headline",
+            "patterns": [
+                "Cargo-alvo logo no início, mesmo quando ainda é estágio ou formação",
+                "2 a 4 tecnologias que aparecem nas vagas, separadas por | ou ·",
+                "Um domínio ou tipo de problema (APIs, dados, cloud) em vez de adjetivos",
+            ],
+            "illustrative_example": "Software Engineer | Python · Java | APIs REST e Azure",
+        },
+        {
+            "section": "experience",
+            "patterns": [
+                "Bullets que começam com verbo de ação no passado",
+                "Tecnologia citada no contexto em que foi usada",
+                "Impacto descrito mesmo sem números, quando eles são confidenciais",
+            ],
+            "illustrative_example": "- Automatizei a coleta de custos de nuvem via APIs REST",
+        },
+    ],
+}
+
+
 def main() -> None:
     db.init_db()
     with Session(db.engine) as session:
         session.add_all(DEMO)
+        for section, data in DEMO_PROFILE.items():
+            profile.save(session, section, data)
+        profile.put_value(session, profile.BENCHMARK_KEY, DEMO_BENCHMARK)
+        session.add(
+            ReferenceNote(
+                label="Exemplo: SWE backend em banco",
+                summary="Título direto com stack e domínio; experiências contadas por impacto.",
+                patterns=[
+                    {
+                        "section": "headline",
+                        "pattern": "Cargo, stack principal e domínio de negócio no título.",
+                        "how_to_apply": "Troque o foco secundário pelo domínio que você quer.",
+                    }
+                ],
+                keywords=["Java", "Spring Boot", "APIs REST"],
+                avoid=["Listar ferramentas sem contexto"],
+            )
+        )
         session.commit()
-    print(f"Seeded {len(DEMO)} demo actions.")
+    print(f"Seeded {len(DEMO)} demo actions, a demo profile and a benchmark.")
 
 
 if __name__ == "__main__":

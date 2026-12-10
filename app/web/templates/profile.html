@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Meu perfil · LinkedIn Agent Hub{% endblock %}
+{% block main_class %}wide-main{% endblock %}
+{% block content %}
+<div class="profile-layout">
+  <aside class="pnav">
+    <div class="overall">
+      <div class="ring" id="overall-ring"><span id="overall-score">0</span></div>
+      <div>
+        <b>Força do perfil</b>
+        <p class="muted" id="overall-hint">Calculada enquanto você digita.</p>
+      </div>
+    </div>
+    <nav id="section-nav"></nav>
+    <div class="pnav-actions">
+      <button type="button" class="btn ghost" id="import-audit" {% if not boot.has_audit %}disabled title="Audite o PDF em Novo rascunho primeiro"{% endif %}>Importar da última auditoria</button>
+      <label class="btn ghost file-btn">Importar do PDF
+        <input type="file" id="import-pdf" accept="application/pdf,.pdf" hidden>
+      </label>
+      <p class="muted">O rascunho fica salvo só aqui no hub. Nada muda no LinkedIn sem você.</p>
+    </div>
+  </aside>
+
+  <section id="sections" class="psections" aria-live="polite"></section>
+
+  <aside class="ptips">
+    <div class="card tips-card">
+      <h2 id="tips-title">Dicas ao vivo</h2>
+      <p class="muted" id="tips-sub">Clique em uma seção para ver as dicas dela.</p>
+      <ul id="tips-hints" class="hints"></ul>
+      <div id="tips-bench"></div>
+      <div id="tips-refs"></div>
+    </div>
+  </aside>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script id="boot" type="application/json">{{ boot | tojson }}</script>
+<script src="/static/profile.js"></script>
+{% endblock %}

@@ -11,27 +11,37 @@
     <a class="brand" href="/">LinkedIn Agent Hub</a>
     <nav>
       <a href="/">Fila de aprovação</a>
+      <a href="/profile">Meu perfil</a>
       <a href="/new" class="primary">Novo rascunho</a>
     </nav>
   </header>
-  <main>{% block content %}{% endblock %}</main>
+  <main class="{% block main_class %}{% endblock %}">{% block content %}{% endblock %}</main>
   <div id="busy" class="busy" hidden>
     <div class="busy-box">
       <div class="spinner"></div>
-      <p><b>Os agentes estão trabalhando…</b></p>
+      <p><b id="busy-title">Os agentes estão trabalhando…</b></p>
       <p class="muted">Isso pode levar até 3 minutos. Não feche a página.</p>
       <p class="muted" id="busy-time">0s</p>
     </div>
   </div>
   <script>
+    // Shared busy overlay: forms that post to /agents/ use it, and so does profile.js.
+    let busyTimer = null;
+    window.hubBusy = (on, title) => {
+      const busy = document.getElementById("busy");
+      busy.hidden = !on;
+      clearInterval(busyTimer);
+      if (!on) return;
+      document.getElementById("busy-title").textContent = title || "Os agentes estão trabalhando…";
+      const t0 = Date.now();
+      document.getElementById("busy-time").textContent = "0s";
+      busyTimer = setInterval(() => {
+        document.getElementById("busy-time").textContent = Math.round((Date.now() - t0) / 1000) + "s";
+      }, 1000);
+    };
     document.querySelectorAll('form[action^="/agents/"]').forEach((form) => {
       form.addEventListener("submit", () => {
-        const busy = document.getElementById("busy");
-        busy.hidden = false;
-        const t0 = Date.now();
-        setInterval(() => {
-          document.getElementById("busy-time").textContent = Math.round((Date.now() - t0) / 1000) + "s";
-        }, 1000);
+        window.hubBusy(true);
         form.querySelectorAll("button").forEach((b) => (b.disabled = true));
       });
     });
