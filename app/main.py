@@ -23,6 +23,7 @@ from app.llm import LLM, LLMError, get_llm
 from app.models import Action, ActionKind, ActionStatus, LinkedInToken, SourceKind
 from app.services import approval, workflows
 
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
 logger = logging.getLogger("hub")
 WEB = Path(__file__).parent / "web"
 templates = Jinja2Templates(directory=WEB / "templates")

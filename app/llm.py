@@ -129,14 +129,20 @@ class GeminiLLM:
         fallback_models: Sequence[str] = (),
         attempts_per_model: int = 2,
         backoff_seconds: float = 3.0,
+        request_timeout_seconds: float = 90.0,
+        total_budget_seconds: float = 180.0,
         sleep=time.sleep,
+        clock=time.monotonic,
     ) -> None:
         self.models = [model, *(m for m in fallback_models if m and m != model)]
         self._api_key = api_key
         self.client = client
         self.attempts_per_model = attempts_per_model
         self.backoff_seconds = backoff_seconds
+        self.request_timeout_seconds = request_timeout_seconds
+        self.total_budget_seconds = total_budget_seconds
         self._sleep = sleep
+        self._clock = clock
 
     @property
     def model(self) -> str:
@@ -150,8 +156,16 @@ class GeminiLLM:
                     "e reinicie o servidor."
                 )
             from google import genai  # imported lazily: only needed for this provider
+            from google.genai import types
 
-            self.client = genai.Client(api_key=self._api_key)
+            # Hard per-request timeout (ms) and no hidden SDK retries: retries are ours.
+            self.client = genai.Client(
+                api_key=self._api_key,
+                http_options=types.HttpOptions(
+                    timeout=int(self.request_timeout_seconds * 1000),
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
+            )
         return self.client
 
     def generate(
@@ -165,25 +179,50 @@ class GeminiLLM:
             system_instruction=system,
             response_mime_type="application/json",
             response_schema=schema,
+            # Low thinking keeps free-tier calls fast; the schema does the heavy lifting.
+            thinking_config=types.ThinkingConfig(thinking_level="LOW"),
         )
-        last: errors.APIError | None = None
+        deadline = self._clock() + self.total_budget_seconds
+        last: Exception | None = None
         for model in self.models:
             for attempt in range(self.attempts_per_model):
+                if self._clock() >= deadline:
+                    raise LLMError(
+                        "O Gemini não respondeu a tempo (limite de "
+                        f"{int(self.total_budget_seconds)}s). Tente de novo em alguns minutos."
+                    )
+                logger.info("Gemini: calling %s (attempt %d)", model, attempt + 1)
                 try:
                     response = self._client().models.generate_content(
                         model=model, contents=contents, config=config
                     )
                     return self._parse(response, schema)
                 except errors.APIError as exc:
+                    if exc.code == 400 and "thinking" in str(exc).lower():
+                        config.thinking_config = None  # model without thinking levels
+                        continue
                     if exc.code not in self.RETRYABLE:
                         raise self._translate(exc) from exc
                     last = exc
                     logger.warning("Gemini %s on %s (attempt %d)", exc.code, model, attempt + 1)
                     if exc.code == 429:
                         break  # quota is per model: move on instead of waiting
-                    if attempt + 1 < self.attempts_per_model:
-                        self._sleep(self.backoff_seconds * (attempt + 1))
+                except Exception as exc:  # network timeouts and dropped connections
+                    if "timeout" not in type(exc).__name__.lower() and not isinstance(
+                        exc, (ConnectionError, OSError)
+                    ):
+                        raise
+                    last = exc
+                    logger.warning("Gemini timeout on %s (attempt %d)", model, attempt + 1)
+                    break  # a slow model will likely stay slow: try the next one
+                if attempt + 1 < self.attempts_per_model:
+                    self._sleep(self.backoff_seconds * (attempt + 1))
         assert last is not None
+        if not isinstance(last, errors.APIError):
+            raise LLMError(
+                "O Gemini demorou demais para responder em todos os modelos. Tente de novo "
+                "em alguns minutos."
+            ) from last
         raise self._translate(last) from last
 
     @staticmethod

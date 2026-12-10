@@ -195,3 +195,36 @@ def test_gemini_all_models_overloaded_gives_friendly_error():
     models = _SequenceModels([_err(503)] * 4)
     with pytest.raises(LLMError, match="sobrecarregados"):
         _gemini(models).generate(system="s", prompt="p", schema=Out)
+
+
+def test_gemini_timeout_moves_to_next_model():
+    class ReadTimeout(Exception):
+        pass
+
+    models = _SequenceModels([ReadTimeout("slow")])
+    _gemini(models).generate(system="s", prompt="p", schema=Out)
+    assert [c["model"] for c in models.calls] == ["main", "backup"]
+
+
+def test_gemini_stops_when_total_budget_is_spent():
+    from app.llm import GeminiLLM
+
+    now = iter([0.0, 0.0, 1000.0])  # deadline set, first attempt, then budget gone
+    models = _SequenceModels([_err(503)] * 4)
+    llm = GeminiLLM(
+        "main",
+        client=_FakeGeminiClient(models),
+        fallback_models=["backup"],
+        sleep=lambda s: None,
+        clock=lambda: next(now),
+        total_budget_seconds=180,
+    )
+    with pytest.raises(LLMError, match="a tempo"):
+        llm.generate(system="s", prompt="p", schema=Out)
+    assert len(models.calls) == 1
+
+
+def test_gemini_requests_low_thinking():
+    models = _FakeGeminiModels()
+    _gemini(models).generate(system="s", prompt="p", schema=Out)
+    assert models.calls[0]["config"].thinking_config.thinking_level.name == "LOW"

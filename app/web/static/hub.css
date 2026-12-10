@@ -51,3 +51,9 @@ pre { white-space:pre-wrap; font:13px/1.5 ui-monospace, monospace; background:va
 .upload { margin-top:12px; padding:14px; border:1px solid var(--line); border-radius:8px; }
 .paste { margin-top:14px; } .paste summary { font-size:14px; color:var(--ink); }
 .flash-error { background:#fdecea; border-color:#f3b8b0; color:#8a1c0d; }
+.busy { position:fixed; inset:0; background:rgba(29,34,38,.45); display:flex; align-items:center; justify-content:center; z-index:10; }
+.busy[hidden] { display:none; }
+.busy-box { background:var(--card); border-radius:12px; padding:24px 32px; text-align:center; max-width:360px; }
+.busy-box p { margin:6px 0; }
+.spinner { width:36px; height:36px; margin:0 auto 12px; border:4px solid var(--line); border-top-color:var(--brand); border-radius:50%; animation:spin 1s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }

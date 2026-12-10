@@ -15,7 +15,26 @@
     </nav>
   </header>
   <main>{% block content %}{% endblock %}</main>
+  <div id="busy" class="busy" hidden>
+    <div class="busy-box">
+      <div class="spinner"></div>
+      <p><b>Os agentes estão trabalhando…</b></p>
+      <p class="muted">Isso pode levar até 3 minutos. Não feche a página.</p>
+      <p class="muted" id="busy-time">0s</p>
+    </div>
+  </div>
   <script>
+    document.querySelectorAll('form[action^="/agents/"]').forEach((form) => {
+      form.addEventListener("submit", () => {
+        const busy = document.getElementById("busy");
+        busy.hidden = false;
+        const t0 = Date.now();
+        setInterval(() => {
+          document.getElementById("busy-time").textContent = Math.round((Date.now() - t0) / 1000) + "s";
+        }, 1000);
+        form.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      });
+    });
     document.addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-copy]");
       if (!btn) return;
