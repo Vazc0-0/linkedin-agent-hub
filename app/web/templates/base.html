@@ -24,6 +24,10 @@
       btn.textContent = "Copiado";
       setTimeout(() => (btn.textContent = "Copiar texto"), 1500);
     });
+    const fit = (ta) => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 4 + "px"; };
+    document.querySelectorAll(".card > form textarea, .card > textarea").forEach((ta) => {
+      ta.rows = 2; fit(ta); ta.addEventListener("input", () => fit(ta));
+    });
     document.querySelectorAll("textarea[data-count]").forEach((ta) => {
       const out = document.getElementById(ta.dataset.count);
       const update = () => { out.textContent = ta.value.length + " / 3000"; out.classList.toggle("over", ta.value.length > 3000); };

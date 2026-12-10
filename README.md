@@ -9,12 +9,15 @@ without an explicit approval.
 > it shows LLM integration with structured outputs, an OAuth integration with a real
 > third-party API, an explicit state machine, and a pragmatic answer to API limits.
 
+![Approval hub](docs/screenshots/hub.png)
+
 ## How it works
 
 ```
  you (inputs)            agents (Claude)               approval hub                  LinkedIn
  ───────────             ───────────────               ────────────                  ────────
  project / study  ──▶  Post Writer        ─┐
+ full profile     ──▶  Profile Auditor ─▶ Optimizer ─┤
  profile section  ──▶  Profile Optimizer  ─┼──▶  PENDING ──edit/approve──▶ APPROVED ──▶ Posts API (auto)
  post / DM text   ──▶  Engagement         ─┘        │                         │
                                                    reject                     └──▶ copy + "open on LinkedIn"
@@ -26,6 +29,7 @@ without an explicit approval.
 | Agent | Produces | How it reaches LinkedIn |
 |---|---|---|
 | **Post Writer** | Posts about projects, achievements and studies, with hook, story, CTA and hashtags | Published through the official Posts API after approval |
+| **Profile Auditor** | Scores the whole profile 0-100 against 7 recruiter criteria, lists prioritized changes, then hands weak sections to the Profile Optimizer | Report in the hub; rewrites follow as separate drafts |
 | **Profile Optimizer** | Headline, About, Experience and Skills rewrites tuned for recruiter search | Copy-ready text + link (no public API for profile edits) |
 | **Engagement** | Comments on posts and replies to direct messages | Copy-ready text + link (comment and messaging APIs are partner-only) |
 
@@ -61,7 +65,8 @@ ant auth login                  # or set ANTHROPIC_API_KEY in .env
 uvicorn app.main:app --reload
 ```
 
-Open http://localhost:8000. To try it without an API key, set `LLM_PROVIDER=fake`.
+Open http://localhost:8000. To try it without an API key, set `LLM_PROVIDER=fake`;
+`python -m scripts.seed_demo` fills the queue with example drafts.
 
 ### Connect LinkedIn (optional, for auto-publishing posts)
 

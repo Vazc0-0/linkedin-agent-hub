@@ -2,6 +2,18 @@
 {% block title %}Novo rascunho · LinkedIn Agent Hub{% endblock %}
 {% block content %}
 <p class="lead">Cada agente gera um rascunho que vai para a fila. Nada é publicado sem a sua aprovação.</p>
+<form class="card wide" method="post" action="/agents/audit">
+  <h2>Profile Auditor</h2>
+  <p class="muted">Cole seu perfil atual. O auditor dá uma nota de 0 a 100, lista as mudanças por prioridade e já pede ao Profile Optimizer reescritas das seções fracas.</p>
+  <div class="grid2">
+    <label>Título (headline) <textarea name="headline" rows="2"></textarea></label>
+    <label>Competências <textarea name="skills" rows="2"></textarea></label>
+    <label>Sobre <textarea name="about" rows="6"></textarea></label>
+    <label>Experiência <textarea name="experience" rows="6"></textarea></label>
+  </div>
+  <button class="btn ok">Auditar perfil</button>
+</form>
+
 <div class="grid">
   <form class="card" method="post" action="/agents/post">
     <h2>Post Writer</h2>

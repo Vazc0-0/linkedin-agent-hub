@@ -52,3 +52,23 @@ def test_invalid_transition_returns_409(client, session):
     action = session.exec(select(Action)).one()
     client.post(f"/actions/{action.id}/reject")
     assert client.post(f"/actions/{action.id}/approve").status_code == 409
+
+
+def test_audit_workflow_chains_optimizer_for_weak_sections(fake_llm):
+    from app.services.workflows import audit_profile
+
+    actions = audit_profile(fake_llm, {ProfileSection.HEADLINE: "Dev", ProfileSection.ABOUT: ""})
+    report, *rewrites = actions
+    assert report.kind is ActionKind.PROFILE_AUDIT
+    assert report.title.endswith("/100")
+    assert "Mudanças recomendadas" in report.content
+    # FakeLLM flags the first section; duplicates are collapsed into one rewrite
+    assert [r.kind for r in rewrites] == [ActionKind.PROFILE_UPDATE]
+    assert rewrites[0].target == "headline"
+
+
+def test_audit_endpoint_queues_report_and_rewrites(client, session):
+    r = client.post("/agents/audit", data={"headline": "Dev", "about": "Sobre mim"})
+    assert r.status_code == 200 and "2 rascunho" in r.text
+    kinds = {a.kind for a in session.exec(select(Action)).all()}
+    assert kinds == {ActionKind.PROFILE_AUDIT, ActionKind.PROFILE_UPDATE}

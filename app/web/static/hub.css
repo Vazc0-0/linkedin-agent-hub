@@ -39,3 +39,9 @@ pre { white-space:pre-wrap; font:13px/1.5 ui-monospace, monospace; background:va
 .lead { color:var(--muted); }
 .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:16px; }
 .grid .card { margin:0; }
+.badge.profile_audit { background:#1d2226; }
+.score { margin-left:auto; font-weight:700; font-size:20px; width:48px; height:48px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; color:#fff; }
+.score.good { background:var(--ok); } .score.mid { background:var(--warn); } .score.low { background:var(--danger); }
+.card.wide { margin-bottom:16px; }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; }
+@media (max-width:700px) { .grid2 { grid-template-columns:1fr; } }

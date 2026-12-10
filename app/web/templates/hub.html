@@ -27,6 +27,9 @@
   <header>
     <span class="badge {{ a.kind.value }}">{{ a.kind.label }}</span>
     <h2>{{ a.title }}</h2>
+    {% if a.kind.value == "profile_audit" %}{% set score = a.title.split(": ")[-1].split("/")[0] | int %}
+      <span class="score {{ 'good' if score >= 75 else ('mid' if score >= 50 else 'low') }}">{{ score }}</span>
+    {% endif %}
     <span class="muted">{{ a.agent }} · {{ a.created_at.strftime("%d/%m %H:%M") }}</span>
   </header>
 
@@ -41,7 +44,7 @@
         <button type="submit" class="btn ghost">Salvar edição</button>
         <button type="submit" formaction="/actions/{{ a.id }}/reject" class="btn danger">Rejeitar</button>
         <button type="submit" formaction="/actions/{{ a.id }}/approve" class="btn ok">
-          {% if a.kind.value == "post" and linkedin_connected %}Aprovar e publicar{% else %}Aprovar{% endif %}
+          {% if a.kind.value == "post" and linkedin_connected %}Aprovar e publicar{% elif a.kind.value == "profile_audit" %}Aceitar recomendações{% else %}Aprovar{% endif %}
         </button>
       </div>
     </form>
@@ -54,14 +57,14 @@
           {% if linkedin_connected %}<form method="post" action="/actions/{{ a.id }}/publish"><button class="btn ok">Publicar agora</button></form>{% endif %}
         {% else %}
           <a class="btn ghost" target="_blank" rel="noopener" href="{{ a.target if a.target.startswith('http') else ('https://www.linkedin.com/messaging/' if a.kind.value == 'dm_reply' else 'https://www.linkedin.com/in/me/') }}">Abrir no LinkedIn</a>
-          <form method="post" action="/actions/{{ a.id }}/done"><button class="btn ok">Já apliquei</button></form>
+          <form method="post" action="/actions/{{ a.id }}/done"><button class="btn ok">{% if a.kind.value == "profile_audit" %}Marcar como revisada{% else %}Já apliquei{% endif %}</button></form>
         {% endif %}
       </div>
     {% endif %}
     {% if a.external_id %}<p class="muted">Post: {{ a.external_id }}</p>{% endif %}
   {% endif %}
 
-  {% if a.rationale %}<details><summary>Por que o agente sugeriu isso</summary><pre>{{ a.rationale }}</pre></details>{% endif %}
+  {% if a.rationale %}<details {% if a.kind.value == "profile_audit" %}open{% endif %}><summary>{% if a.kind.value == "profile_audit" %}Nota por critério{% else %}Por que o agente sugeriu isso{% endif %}</summary><pre>{{ a.rationale }}</pre></details>{% endif %}
   {% if a.context %}<details><summary>Entrada usada</summary><pre>{{ a.context }}</pre></details>{% endif %}
 </article>
 {% endfor %}

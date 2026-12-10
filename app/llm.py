@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import types
 import typing
+from enum import Enum
 from typing import Protocol, TypeVar
 
 import anthropic
@@ -88,6 +89,8 @@ def _placeholder(name: str, annotation):
         return _placeholder(name, inner)
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         return _fill(annotation)
+    if isinstance(annotation, type) and issubclass(annotation, Enum):
+        return next(iter(annotation))
     if annotation is int:
         return 1
     if annotation is bool:

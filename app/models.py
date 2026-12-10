@@ -16,6 +16,7 @@ def utcnow() -> datetime:
 
 class ActionKind(StrEnum):
     POST = "post"  # published through the official API after approval
+    PROFILE_AUDIT = "profile_audit"  # report with a score and prioritized changes
     PROFILE_UPDATE = "profile_update"  # applied by hand (API has no profile write)
     COMMENT = "comment"  # applied by hand (comment API is partner-only)
     DM_REPLY = "dm_reply"  # applied by hand (messaging API is partner-only)
@@ -28,6 +29,7 @@ class ActionKind(StrEnum):
     def label(self) -> str:
         return {
             ActionKind.POST: "Post",
+            ActionKind.PROFILE_AUDIT: "Auditoria",
             ActionKind.PROFILE_UPDATE: "Perfil",
             ActionKind.COMMENT: "Comentário",
             ActionKind.DM_REPLY: "Mensagem",

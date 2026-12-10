@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.linkedin.client import LinkedInClient, LinkedInError, new_state
 from app.llm import LLM, LLMError, get_llm
 from app.models import Action, ActionKind, ActionStatus, LinkedInToken, SourceKind
-from app.services import approval
+from app.services import approval, workflows
 
 WEB = Path(__file__).parent / "web"
 templates = Jinja2Templates(directory=WEB / "templates")
@@ -74,7 +74,7 @@ def hub(request: Request, session: SessionDep, status: str = "pending", flash: s
     except ValueError:
         selected = ActionStatus.PENDING
     actions = session.exec(
-        select(Action).where(Action.status == selected).order_by(Action.created_at.desc())
+        select(Action).where(Action.status == selected).order_by(Action.id)
     ).all()
     counts = dict(session.exec(select(Action.status, func.count()).group_by(Action.status)).all())
     return templates.TemplateResponse(
@@ -104,13 +104,16 @@ def new_form(request: Request):
 # ---------- Agents ----------
 
 
-def _run(session: Session, make_action) -> RedirectResponse:
+def _run(session: Session, make_actions) -> RedirectResponse:
     try:
-        action = make_action()
+        result = make_actions()
     except LLMError as exc:
         return _back(flash=f"Erro do agente: {exc}")
-    approval.enqueue(session, action)
-    return _back(flash="Novo rascunho na fila de aprovação.")
+    actions = result if isinstance(result, list) else [result]
+    for action in actions:
+        approval.enqueue(session, action)
+    n = len(actions)
+    return _back(flash=f"{n} rascunho(s) novo(s) na fila de aprovação.")
 
 
 @app.post("/agents/post")
@@ -133,6 +136,24 @@ def run_profile_optimizer(
     current_text: Annotated[str, Form()] = "",
 ):
     return _run(session, lambda: ProfileOptimizer(llm).run(section, current_text))
+
+
+@app.post("/agents/audit")
+def run_profile_audit(
+    session: SessionDep,
+    llm: LLMDep,
+    headline: Annotated[str, Form()] = "",
+    about: Annotated[str, Form()] = "",
+    experience: Annotated[str, Form()] = "",
+    skills: Annotated[str, Form()] = "",
+):
+    profile = {
+        ProfileSection.HEADLINE: headline,
+        ProfileSection.ABOUT: about,
+        ProfileSection.EXPERIENCE: experience,
+        ProfileSection.SKILLS: skills,
+    }
+    return _run(session, lambda: workflows.audit_profile(llm, profile))
 
 
 @app.post("/agents/comment")
